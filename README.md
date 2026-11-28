@@ -193,7 +193,7 @@ checked: nothing imports it, and the other features run the same whether it is i
 | Docker | only for running a local emulator or demo services yourself | docker.com |
 
 `grpcio` is **not** needed: the gRPC tests call `grpcurl` as a program. Generating and reporting work offline; running tests needs network
-access to the target API. Tested with Python 3.11 to 3.13 and the dependency versions in `requirements-dev.txt` (the newest releases); older versions are not tested.
+access to the target API. Tested with Python 3.11 to 3.13 and the dependency versions in `requirements-dev.txt` (Dependabot raises them to the newest release); older versions are not tested.
 
 Step by step:
 1. Install Python 3.11 or newer and check it: `python --version`.

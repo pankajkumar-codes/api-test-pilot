@@ -25,6 +25,8 @@ Changes merged after the 0.1.0 tag go here.
   - The mock eval counts in `docs/evals.md` were rerun.
   - `.gitignore` covers `dvga-introspection.json` and `seeded.json`, which `evals/README.md` writes at the repository root; the `run_all.py`
     usage line lists `--k6-writes`.
+  - Review follow-ups: the listing copy no longer contradicts itself about crAPI, the two new `.gitignore` lines match the repository
+    root only, and the README's dependency note no longer goes stale with the next release.
 - `evals/run_evals.py --real` printed only the target name (for example `[petstore]`) and exited, so a finished run looked like it had done
   nothing. It now prints the passed/failed/skipped counts, the report's verdict line, the first 20 failing tests and the report path. Found
   on the first real Swagger Petstore run (container `swaggerapi/petstore3:1.0.29`, pinned digest matched on pull).
