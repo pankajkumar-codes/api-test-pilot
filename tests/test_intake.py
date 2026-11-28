@@ -353,3 +353,15 @@ def test_postman_variables_in_query_values_are_resolved_or_left_out():
     ep = parse_postman.parse(coll)["endpoints"][0]
     assert gen_common.baseline(ep)["query"] == {"status": "available", "page": "2"}
 
+
+def test_a_secret_named_collection_variable_is_never_written_into_the_intake():
+    import gen_common
+    coll = {"info": {"name": "t", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+            "variable": [{"key": "apiToken", "value": "sk-live-SECRET123"}],
+            "item": [{"name": "f", "request": {"method": "GET", "url": "http://h/search?q={{apiToken}}"}}]}
+    d = parse_postman.parse(coll)
+    assert "SECRET123" not in json.dumps(d)
+    q = next(p for p in d["endpoints"][0]["parameters"] if p["name"] == "q")
+    assert q["example"] == "<redacted>" and not q["recorded"]
+    assert gen_common.baseline(d["endpoints"][0])["query"] == {}
+

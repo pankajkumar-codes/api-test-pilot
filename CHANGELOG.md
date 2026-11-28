@@ -17,7 +17,7 @@ Changes merged after the 0.1.0 tag go here.
 - curl and Postman input, found by running both against the real Petstore (2026-11-28):
   - Query values from the recorded call were optional and left out of the baseline, so `GET /pet/findByStatus` (400 without `status`)
     failed its smoke and positive tests as HIGH and MEDIUM. Recorded values are now sent in the baseline and stay optional. A Postman
-    `{{variable}}` is filled from the collection's variables when defined there, otherwise left out.
+    `{{variable}}` is filled from the collection's variables when defined there, otherwise left out; a secret-named variable is never filled in.
   - The mass-assignment test injected fields that the example body already sends (`id`), giving a false HIGH. Fields of the example body
     now count as documented when the body has no schema; OpenAPI bodies are unchanged.
 - Review follow-ups from the real runs (2026-11-28):

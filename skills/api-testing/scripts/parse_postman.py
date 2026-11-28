@@ -80,8 +80,11 @@ def _auth(a: dict | None, schemes: dict) -> list[list[str]]:
 
 
 def _resolve_var(value: Any, variables: dict) -> Any:
-    """`{{name}}` -> the collection variable's value when the collection defines it as plain text; anything else unchanged."""
+    """`{{name}}` -> the collection variable's value when the collection defines it as plain text; anything else unchanged.
+    A secret-named variable (`{{apiToken}}`) is never filled in, whatever the query parameter is called."""
     m = re.fullmatch(r"\{\{\s*([^{}]+?)\s*\}\}", value) if isinstance(value, str) else None
+    if m and is_secret_name(m.group(1)):
+        return "<redacted>"
     if m and isinstance(variables.get(m.group(1)), (str, int, float)) and "{{" not in str(variables[m.group(1)]):
         return str(variables[m.group(1)])
     return value
