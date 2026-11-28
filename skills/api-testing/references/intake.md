@@ -40,6 +40,12 @@ absolute paths, URLs, a `..` that leaves the folder, symlinks pointing out of it
   Collection v2.0/2.1 only.
 - **curl**: only `curl` lines are read; numeric/UUID path segments become `{id}` params; no response
   expectations exist, so ask the user what "correct" means.
+- **Both**: query values sent in the recorded call are marked `"recorded": true` and sent in every baseline request (a missing filter is
+  often a 400), but they stay optional, so no test expects the call to fail without them. A Postman `{{variable}}` is replaced by the
+  collection's `variable` value when it defines one (never for a secret-named variable), otherwise the parameter is left out of the baseline. When a body has no schema, the
+  fields of its example count as documented, so the mass-assignment test does not inject them.
+- curl: two recorded calls to the same path with different query names (`?status=sold`, `?tags=x`) merge into one endpoint, so its
+  baseline sends both values together, a combination nobody recorded. Split them into separate files if the API rejects that.
 - **GraphQL** (SDL or introspection JSON, `parse_graphql.py`): same top-level keys; the single endpoint is `POST /graphql`; an extra
   `graphql` block lists operations and types. Details in `references/graphql.md`.
 - **Webhooks and callbacks** (OpenAPI 3.1 `webhooks`, operation `callbacks`): listed under a top-level `webhooks` array (only present

@@ -359,7 +359,7 @@ def security(sc: Schema, mod: Module) -> list[str]:
                     "    resp = gql.run(op, victim=True)  # ids of ANOTHER user's objects: APITEST_GQL_VICTIM_<ARG>\n"
                     f"    gr.expect_denied_gql(resp, {op['name']!r}, \"API1:2023 BOLA\", \"user A can fetch an object owned by another user\")\n")
     for op in sc.ops:
-        if op["kind"] == "subscription" or (is_destructive(op)):
+        if op["kind"] == "subscription":
             continue
         strs = [a for a in op["args"] if a["named"] == "String" and not a["list"]][:3]
         cases = [(f"{a['name']}[{i}]", {"override": {a["name"]: pl}}) for a in strs for i, pl in enumerate(INJECTION)]
@@ -369,7 +369,9 @@ def security(sc: Schema, mod: Module) -> list[str]:
         rows = ",\n".join(f"    ({c[0]!r}, {_kw(c[1])})" for c in cases)
         mod.add(f"{table} = [\n{rows},\n]\n", is_test=False)
         mod.add(I + f'@pytest.mark.parametrize("label,kw", {table}, ids=[c[0] for c in {table}])\n'
-                f"def {mod.unique('test_injection_' + op['name'])}(gql, label, kw):\n    op = OPS[{op['id']!r}]\n"
+                f"def {mod.unique('test_injection_' + op['name'])}(gql, label, kw):\n"
+                + ("    gr.require_destructive()\n" if is_destructive(op) else "")
+                + f"    op = OPS[{op['id']!r}]\n"
                 "    resp = gql.run(op, **kw)\n    gr.expect_injection_safe(resp, label)\n")
     return notes
 

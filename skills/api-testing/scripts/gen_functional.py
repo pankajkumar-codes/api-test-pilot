@@ -181,7 +181,7 @@ def _body_edges(ep: dict, base: dict) -> list[tuple]:
 
 def _query_edges(ep: dict) -> list[tuple]:
     out: list[tuple] = []
-    base = {p["name"]: v for p in params_in(ep, "query") if p.get("required")
+    base = {p["name"]: v for p in params_in(ep, "query") if (p.get("required") or p.get("recorded"))
             and (v := _qv(p)) is not None}
     for p in params_in(ep, "query")[:6]:
         sch, n = p.get("schema") or {}, p["name"]

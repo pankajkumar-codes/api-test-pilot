@@ -650,7 +650,10 @@ class Runner:
             base.lines.append(note)
             # its own skipped case, so the report says a probe was left out and why
             slug = re.sub(r"[^A-Za-z0-9]+", "_", shown).strip("_") or "root"
-            self.add(Result(f"test_chaos_probe_{slug}").skip(note))
+            name, n = f"test_chaos_probe_{slug}", 2
+            while any(r.name == name for r in self.results):   # /a/b and /a-b would otherwise share a name
+                name, n = f"test_chaos_probe_{slug}_{n}", n + 1
+            self.add(Result(name).skip(note))
         if broken:
             base.lines.append("probes answering 5xx before any fault: " + ", ".join(p.split("?")[0] for p in broken)
                               + " (fewer than half the probes answer normally, so none were left out)")
@@ -709,6 +712,11 @@ def write_outputs(out: Path, results: list[Result], rerun: str, target: str) -> 
         {"name": r.name, "status": r.status, "severity": r.severity, "title": clean(r.title), "seconds": round(r.seconds, 2),
          "details": [clean(x) for x in r.lines], "metrics": r.metrics} for r in results]}
     (out / "chaos.json").write_text(json.dumps(doc, indent=2), encoding="utf-8")
+
+
+def _not_answering(rec: tuple) -> bool:
+    _, kind, status, _ = rec
+    return kind in ("timeout", "conn") or status in (502, 503, 504)
 
 
 def pick_probes(doc: dict, explicit: list[str]) -> list[str]:
@@ -853,8 +861,9 @@ def main(argv: list[str] | None = None) -> int:
             while time.monotonic() < deadline and runner.dep_proxy.snapshot().get("connections", 0) == 0:
                 time.sleep(0.5)
         deadline = time.monotonic() + min(a.wait_for_target_s, 300)
-        # wait for the API to answer at all; a 5xx is an answer (a broken probe is dropped next, not waited on)
-        while time.monotonic() < deadline and runner.load().one()[1] in ("timeout", "conn"):
+        # wait for the API to answer. 502/503/504 is a gateway or a container still starting, so keep waiting; any other
+        # 5xx is an answer (a broken probe is dropped next, not waited on)
+        while time.monotonic() < deadline and _not_answering(runner.load().one()):
             time.sleep(1)
         runner.run(names, deps)
     except PermissionError as exc:

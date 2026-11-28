@@ -374,3 +374,16 @@ def test_k_is_refused_in_mock_mode(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         ev.main()
     assert "-k only applies in real mode" in capsys.readouterr().err
+
+
+def test_password_fields_are_whole_words_not_substrings(petstore_suite):
+    sys.path.insert(0, str(petstore_suite))
+    try:
+        rt = importlib.import_module("apitest_runtime")
+    finally:
+        sys.path.remove(str(petstore_suite))
+    for key in ("password", "newPassword", "new_password", "passwd", "pass", "pwd", "user_pin", "userPin", "secret", "client-secret", "passcode", "pincode"):
+        assert rt.is_password_key(key), key
+    for key in ("shipping_address", "spinner", "passenger", "compass", "address", "pinned_at", "secretary"):
+        assert not rt.is_password_key(key), key
+

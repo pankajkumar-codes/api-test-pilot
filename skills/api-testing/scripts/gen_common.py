@@ -352,7 +352,7 @@ def baseline(ep: dict) -> dict:
         sch = p.get("schema") or {}
         pp[p["name"]] = {"default": p.get("example") if not is_secret_name(p["name"]) else None,
                          "type": _first_type(sch) or "string", "format": sch.get("format")}
-    query = {p["name"]: v for p in params_in(ep, "query") if p.get("required")
+    query = {p["name"]: v for p in params_in(ep, "query") if (p.get("required") or p.get("recorded"))
              and (v := param_value(p)) is not None}
     headers = {p["name"]: v for p in params_in(ep, "header") if p.get("required")
                and not is_secret_name(p["name"]) and p["name"].lower() not in ("authorization", "content-type", "accept")

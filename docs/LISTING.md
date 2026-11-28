@@ -66,7 +66,7 @@ Plain files: copy `skills/api-testing/` to `~/.claude/skills/`. Claude app: uplo
 ## Claims allowed in listing copy
 Allowed: open-source Agent Skill that generates pytest and k6 API tests from OpenAPI, GraphQL, Postman or curl; safety gate for heavy runs;
 tested on Python 3.11 to 3.13; evaluated on local mocks and once each on the Petstore reference server and the intentionally vulnerable VAmPI and DVGA.
-Not allowed until it is true: detection rates on real APIs, "production-tested", "enforces" or "guarantees" safety, calling Petstore, VAmPI or DVGA "validated" (one run each is a record, not a validation) or naming crAPI at all.
+Not allowed until it is true: detection rates on real APIs, "production-tested", "enforces" or "guarantees" safety, calling Petstore, VAmPI or DVGA "validated" (one run each is a record, not a validation) or saying crAPI was run.
 
 ## Trademarks (add to any listing that has room)
 OpenAPI, GraphQL, OWASP, k6, Swagger, Claude and Anthropic are trademarks of their owners. API Test Pilot is an independent project, not affiliated
