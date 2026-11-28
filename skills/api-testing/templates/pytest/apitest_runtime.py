@@ -979,7 +979,7 @@ def _record(body: Any) -> Any:
     return body["data"] if isinstance(body, dict) and isinstance(body.get("data"), dict) else body
 
 
-PASSWORD_KEY_RE = re.compile(r"password|passwd|passphrase", re.I)
+PASSWORD_KEY_RE = re.compile(r"password|passwd|passphrase|passcode|pincode", re.I)
 PASSWORD_KEY_WORDS = {"pass", "pwd", "pin", "secret"}
 
 

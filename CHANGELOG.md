@@ -16,9 +16,10 @@ Changes merged after the 0.1.0 tag go here.
 ### Fixed
 - curl and Postman input, found by running both against the real Petstore (2026-11-28):
   - Query values from the recorded call were optional and left out of the baseline, so `GET /pet/findByStatus` (400 without `status`)
-    failed its smoke and positive tests as HIGH and MEDIUM. Recorded values are now sent in the baseline and stay optional.
+    failed its smoke and positive tests as HIGH and MEDIUM. Recorded values are now sent in the baseline and stay optional. A Postman
+    `{{variable}}` is filled from the collection's variables when defined there, otherwise left out.
   - The mass-assignment test injected fields that the example body already sends (`id`), giving a false HIGH. Fields of the example body
-    now count as documented.
+    now count as documented when the body has no schema; OpenAPI bodies are unchanged.
 - Review follow-ups from the real runs (2026-11-28):
   - Chaos: two left-out probes whose paths make the same case name (`/a/b` and `/a-b`) each get their own skipped case; before, the second
     replaced the first in the report. The wait for the target also waits through 502, 503 and 504.
@@ -26,7 +27,7 @@ Changes merged after the 0.1.0 tag go here.
     and need `APITEST_ALLOW_DESTRUCTIVE=yes`, like the rest of that operation's tests.
   - Password-change checks matched `pass`, `pin` and `secret` anywhere in a field name, so `shipping_address` and `spinner` counted as
     password fields. Those three, plus `pwd`, now match only as whole words (`user_pin`, `newPass`); `password`, `passwd` and `passphrase`
-    still match anywhere.
+    still match anywhere, and so do `passcode` and `pincode`.
 - Launch audit of the whole repository (2026-11-27):
   - The chaos plan from `gen_chaos_plan.py` still said executable fault injection was "deferred to v2"; it now points to `chaos_run.py`.
   - The GraphQL parser's subscription warning said "v2"; subscriptions are not planned yet.

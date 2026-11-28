@@ -329,3 +329,27 @@ def test_recorded_query_values_go_into_the_baseline_and_example_fields_are_not_m
     sec = (out / "test_security.py").read_text()
     injected = sec.split("def test_api3_mass_assignment_POST_pet")[1].split("\n    injected = ")[1].split("\n")[0]
     assert "'is_admin'" in injected and "'id'" not in injected and "'name'" not in injected
+
+
+def test_an_openapi_example_does_not_hide_read_only_fields_from_mass_assignment(tmp_path):
+    import gen_pytest
+    d = parse_openapi.parse({"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "servers": [{"url": "http://localhost:1"}],
+                             "paths": {"/u": {"post": {"operationId": "addU", "requestBody": {"content": {"application/json": {"schema": {
+                                 "type": "object", "properties": {"id": {"type": "integer", "readOnly": True},
+                                                                  "role": {"type": "string", "readOnly": True}, "name": {"type": "string"}},
+                                 "example": {"id": 7, "role": "user", "name": "ann"}}}}}, "responses": {"201": {"description": "ok"}}}}}},
+                            "t.json")
+    out = tmp_path / "suite"
+    gen_pytest.generate(d, out, ["security"])
+    injected = (out / "test_security.py").read_text().split("def test_api3_mass_assignment_")[1].split("\n    injected = ")[1].split("\n")[0]
+    assert "'role'" in injected and "'id'" in injected
+
+
+def test_postman_variables_in_query_values_are_resolved_or_left_out():
+    import gen_common
+    coll = {"info": {"name": "t", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+            "variable": [{"key": "st", "value": "available"}],
+            "item": [{"name": "f", "request": {"method": "GET", "url": "http://h/pet/findByStatus?status={{st}}&q={{undefinedvar}}&page=2"}}]}
+    ep = parse_postman.parse(coll)["endpoints"][0]
+    assert gen_common.baseline(ep)["query"] == {"status": "available", "page": "2"}
+

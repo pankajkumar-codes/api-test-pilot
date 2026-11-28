@@ -196,8 +196,9 @@ def _api3(doc: dict, eps: list[dict], mod: Module) -> None:
             mod.add(f"def {mod.unique('test_api3_no_sensitive_fields_' + ep['id'])}(api):\n"
                     f"    resp = api.send({_ref(ep)})\n    rt.expect_no_sensitive_fields(resp)\n")
         if ep["method"] in BODY_METHODS and has_json_body(ep) and isinstance(sample_body(ep), dict):
-            # fields of the example body count as documented too: curl and Postman input has an example but no schema
-            declared = set(writable_props(ep["request_body"].get("schema"))) | set(sample_body(ep))
+            # curl and Postman input has an example but no schema: then the example's fields are the documented ones
+            schema = ep["request_body"].get("schema") or {}
+            declared = set(writable_props(schema)) if schema else set(sample_body(ep))
             extras = {k: v for k, v in PRIVILEGED.items() if k not in declared}
             r = back.get(ep["id"])
             sig = "api, cleanup" if r else "api"

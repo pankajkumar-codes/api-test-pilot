@@ -79,6 +79,14 @@ def _auth(a: dict | None, schemes: dict) -> list[list[str]]:
     return [[name]]
 
 
+def _resolve_var(value: Any, variables: dict) -> Any:
+    """`{{name}}` -> the collection variable's value when the collection defines it as plain text; anything else unchanged."""
+    m = re.fullmatch(r"\{\{\s*([^{}]+?)\s*\}\}", value) if isinstance(value, str) else None
+    if m and isinstance(variables.get(m.group(1)), (str, int, float)) and "{{" not in str(variables[m.group(1)]):
+        return str(variables[m.group(1)])
+    return value
+
+
 def parse(doc: Any, filename: str = "") -> dict:
     if not isinstance(doc, dict) or "item" not in doc or "info" not in doc:
         raise IntakeError("Not a Postman collection (expected 'info' and 'item').")
@@ -91,6 +99,7 @@ def parse(doc: Any, filename: str = "") -> dict:
     coll_auth = _auth(doc.get("auth"), schemes)
     origins: list[str] = []
     endpoints: list[dict] = []
+    coll_vars = {str(v.get("key")): v.get("value") for v in doc.get("variable", []) if isinstance(v, dict) and v.get("key")}
 
     for item, trail in _walk(doc["item"], []):
         req = item["request"]
@@ -104,8 +113,13 @@ def parse(doc: Any, filename: str = "") -> dict:
             origins.append(origin)
 
         params = [{"name": m, "in": "path", "required": True, "schema": {"type": "string"}} for m in re.findall(r"(?<!\{)\{([^{}/]+)\}(?!\})", path)]
-        params += [{"name": q["name"], "in": "query", "required": False, "schema": {},
-                    **({"example": q["example"], "recorded": q["example"] != "<redacted>"} if q.get("example") else {})} for q in query]
+        for q in query:
+            p = {"name": q["name"], "in": "query", "required": False, "schema": {}}
+            ex = _resolve_var(q.get("example"), coll_vars)
+            if ex not in (None, ""):
+                # a {{variable}} the collection does not define stays out of the baseline: sending it literally is a sure 400
+                p.update({"example": ex, "recorded": ex != "<redacted>" and "{{" not in str(ex)})
+            params.append(p)
         for h in req.get("header", []):
             if h.get("disabled"):
                 continue

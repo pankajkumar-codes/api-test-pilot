@@ -382,7 +382,7 @@ def test_password_fields_are_whole_words_not_substrings(petstore_suite):
         rt = importlib.import_module("apitest_runtime")
     finally:
         sys.path.remove(str(petstore_suite))
-    for key in ("password", "newPassword", "new_password", "passwd", "pass", "pwd", "user_pin", "userPin", "secret", "client-secret"):
+    for key in ("password", "newPassword", "new_password", "passwd", "pass", "pwd", "user_pin", "userPin", "secret", "client-secret", "passcode", "pincode"):
         assert rt.is_password_key(key), key
     for key in ("shipping_address", "spinner", "passenger", "compass", "address", "pinned_at", "secretary"):
         assert not rt.is_password_key(key), key
