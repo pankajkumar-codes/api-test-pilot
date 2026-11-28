@@ -171,6 +171,7 @@ Known gaps (flaw not detected today):
 
 Clean variant: 237 passed, 1 failed, 11 skipped (b82f8c2)
 - known limitation, fails on the clean target: `test_api_views_users_login_user_response_contract` (login needs real credentials; the suite never sends spec-example passwords, so its success-path contract check gets a 400)
+- On a slower machine (Python 3.14 under WSL, 2026-11-28) `test_api_views_users_login_user_valid_request` fails the same way instead of skipping on the login burst's 429, so it is a known limitation of the clean variant too.
 
 
 #### Seeded FastAPI app (REAL server, local) (real local server (self-hosted, seeded by us))

@@ -111,8 +111,9 @@ TARGETS = {
     "vampi": {
         "title": "VAmPI (mock of the documented vulnerabilities)", "stands_in_for": "deliberately vulnerable API (eval-apis.md row 2; VAmPI)",
         "kind": "rest", "spec": SPECS / "vampi-openapi.yaml", "flaws": VAMPI_FLAWS, "login": ("name1", "pass1"),
-        "clean_known": [(r"test_api_views_users_login_user_response_contract",
-                         "login needs real credentials; the suite never sends spec-example passwords, so its success-path contract check gets a 400")],
+        "clean_known": [(r"test_api_views_users_login_user_(response_contract|valid_request)",
+                         "login needs real credentials; the suite never sends spec-example passwords, so its success-path checks get a 400 "
+                         "(on a fast machine the login burst test's 429 can make them skip instead)")],
         "env": {"APITEST_ALLOW_DESTRUCTIVE": "yes", "APITEST_PATH_USERNAME": "name1", "APITEST_VICTIM_USERNAME": "name2",
                 "APITEST_PATH_BOOK_TITLE": "bookTitle77", "APITEST_VICTIM_BOOK_TITLE": "bookTitle3",
                 "APITEST_EXPECT_RATE_LIMIT": "yes", "APITEST_RATE_BURST": "20", "APITEST_ASSUME_NON_ADMIN": "yes", "APITEST_KNOWN_USERNAME": "name2"},
