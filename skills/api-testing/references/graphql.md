@@ -79,7 +79,7 @@ Needs the same ids as the positive tests (`APITEST_GQL_<ARG>`), otherwise the te
 | batching | an array of 5 operations is executed (set `APITEST_ALLOW_BATCHING=yes` if intended) |
 | field-level authorization | sensitive fields (`email`, `passwordHash`, ...) are returned without credentials. Runs when `APITEST_GQL_EXPECT_FIELD_AUTH=yes`; list public fields you accept by editing the test |
 | BOLA | user A queries an object by another user's id (`APITEST_GQL_VICTIM_<ARG>`) and gets data |
-| injection | 7 payloads in String variables: 5xx, DB errors or stack traces fail (payloads travel as **variables**, never concatenated into the query) |
+| injection | 7 payloads in String variables: 5xx, DB errors or stack traces fail (payloads travel as **variables**, never concatenated into the query). Delete-named operations get them too, behind `APITEST_ALLOW_DESTRUCTIVE=yes` |
 | verbose errors | `extensions.exception`, stack traces, file paths or DB errors in `errors` |
 | rate limiting | opt-in `APITEST_EXPECT_RATE_LIMIT=yes`: 40 rapid requests never throttled |
 

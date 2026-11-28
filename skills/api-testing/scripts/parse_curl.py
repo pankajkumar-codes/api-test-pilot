@@ -177,7 +177,8 @@ def parse_text(text: str, filename: str = "") -> dict:
                     if raw.startswith("@"):
                         warnings.append(f"{c['method']} {path}: body is a file reference ({raw[:40]}); not read")
         for k, v in parse_qsl(query_src, keep_blank_values=True):
-            params.append({"name": k, "in": "query", "required": False, "schema": {},
+            # sent in the recorded call, so the baseline sends it too (a missing filter is often a 400); still not "required"
+            params.append({"name": k, "in": "query", "required": False, "schema": {}, "recorded": not is_secret_name(k),
                            "example": "<redacted>" if is_secret_name(k) else v})
 
         security: list[list[str]] = []

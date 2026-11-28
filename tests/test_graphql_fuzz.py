@@ -127,3 +127,17 @@ def test_side_effect_queries_are_gated_and_kept_out_of_load(tmp_path):
     tags = [e["tag"] for e in gen_k6.graphql_endpoints(d, None, notes)]
     assert "gql_pastes" in tags and "gql_getRunStatus" in tags and "gql_deleteAllPastes" not in tags and "gql_systemUpdate" not in tags
     assert chaos_run.pick_probes(d, []) == [d["endpoints"][0]["path"] + "?query=%7B__typename%7D"]
+
+
+def test_side_effect_queries_with_string_args_keep_their_injection_tests_behind_the_destructive_switch(tmp_path):
+    sdl = tmp_path / "side.graphql"
+    sdl.write_text("type Query { pastes(filter: String): [String] deletePastes(title: String): Boolean }\n")
+    out = tmp_path / "suite"
+    gen_pytest.generate(parse_graphql.build(str(sdl)), out, ["security"])
+    text = "".join(f.read_text() for f in out.glob("test_graphql_*.py"))
+    _, _, rest = text.partition("def test_injection_deletePastes")
+    assert rest, "a delete-named query still gets injection tests"
+    assert rest.split("\ndef ")[0].lstrip().split("\n")[1].strip() == "gr.require_destructive()"
+    _, _, safe = text.partition("def test_injection_pastes")
+    assert safe and "require_destructive" not in safe.split("\ndef ")[0]
+

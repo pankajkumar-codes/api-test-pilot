@@ -979,7 +979,19 @@ def _record(body: Any) -> Any:
     return body["data"] if isinstance(body, dict) and isinstance(body.get("data"), dict) else body
 
 
-PASSWORD_KEY_RE = re.compile(r"pass(word|wd)?|secret|pin", re.I)
+PASSWORD_KEY_RE = re.compile(r"password|passwd|passphrase", re.I)
+PASSWORD_KEY_WORDS = {"pass", "pwd", "pin", "secret"}
+
+
+def is_password_key(key: Any) -> bool:
+    """`password`, `newPassword`, `user_pin`, `secret`; not `shipping_address` or `spinner` (whole words only for the short ones)."""
+    k = str(key)
+    if PASSWORD_KEY_RE.search(k):
+        return True
+    words = re.split(r"[_\-.\s]+|(?<=[a-z0-9])(?=[A-Z])", k)
+    return any(w.lower() in PASSWORD_KEY_WORDS for w in words)
+
+
 LOGIN_USER_KEYS = ("username", "user_name", "userName", "login", "email", "user")
 
 
@@ -987,9 +999,9 @@ def _victim_login_works(api: Any, ep: Endpoint, login_ep: Endpoint | None, sent:
     """After a password write aimed at the victim: can the victim now log in with the password just set?"""
     if login_ep is None or not isinstance(sent, dict) or not isinstance(login_ep.body, dict):
         return False
-    new_pw = next((v for k, v in sent.items() if PASSWORD_KEY_RE.search(str(k)) and isinstance(v, str)), None)
+    new_pw = next((v for k, v in sent.items() if is_password_key(k) and isinstance(v, str)), None)
     user_key = next((k for k in LOGIN_USER_KEYS if k in login_ep.body), None)
-    pw_key = next((k for k in login_ep.body if PASSWORD_KEY_RE.search(str(k))), None)
+    pw_key = next((k for k in login_ep.body if is_password_key(k)), None)
     if new_pw is None or user_key is None or pw_key is None or not ep.path_params:
         return False
     name, meta = next(iter(ep.path_params.items()))
@@ -1010,7 +1022,7 @@ def expect_victim_write_denied(api: Any, ep: Endpoint, read_ep: Endpoint | None,
     if resp.status_code >= 500:
         fail(resp, f"{what}: server error instead of a refusal", "MEDIUM", owasp)
     sent = sent_body(resp, ep)
-    if isinstance(sent, dict) and any(PASSWORD_KEY_RE.search(str(k)) for k in sent) and _victim_login_works(api, ep, login_ep, sent):
+    if isinstance(sent, dict) and any(is_password_key(k) for k in sent) and _victim_login_works(api, ep, login_ep, sent):
         fail(resp, f"{what}: the victim's password was changed ({resp.status_code}); logging in as the victim with it works", "HIGH", owasp)
     if before is not None and before.status_code in (401, 403):
         fail(resp, f"{what}: write was accepted ({resp.status_code}) although reading the victim's object is refused "

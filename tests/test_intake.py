@@ -309,3 +309,23 @@ def test_openapi_param_level_example_dropped_for_password_format():
     d = parse_openapi.parse(doc)
     _no_canaries(d)
     assert all("example" not in p for p in d["endpoints"][0]["parameters"])
+
+
+def test_recorded_query_values_go_into_the_baseline_and_example_fields_are_not_mass_assignment(tmp_path):
+    # Petstore's findByStatus answers 400 without ?status=, and its pet body has an `id`: neither may become a false finding
+    import gen_common
+    import gen_pytest
+    text = ("curl 'http://h/pet/findByStatus?status=available&api_key=abc'\n"
+            "curl -X POST http://h/pet -H 'Content-Type: application/json' -d '{\"id\":1,\"name\":\"rex\"}'\n")
+    d = parse_curl.parse_text(text)
+    find = next(e for e in d["endpoints"] if e["path"].endswith("findByStatus"))
+    assert gen_common.baseline(find)["query"] == {"status": "available"}, "a secret-named value is not replayed"
+    assert all(not p["required"] for p in find["parameters"] if p["in"] == "query")
+    pm = parse_postman.parse({"info": {"name": "t", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+                              "item": [{"name": "f", "request": {"method": "GET", "url": "http://h/pet/findByStatus?status=sold"}}]})
+    assert gen_common.baseline(pm["endpoints"][0])["query"] == {"status": "sold"}
+    out = tmp_path / "suite"
+    gen_pytest.generate(d, out, ["security"])
+    sec = (out / "test_security.py").read_text()
+    injected = sec.split("def test_api3_mass_assignment_POST_pet")[1].split("\n    injected = ")[1].split("\n")[0]
+    assert "'is_admin'" in injected and "'id'" not in injected and "'name'" not in injected

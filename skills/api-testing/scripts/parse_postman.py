@@ -104,7 +104,8 @@ def parse(doc: Any, filename: str = "") -> dict:
             origins.append(origin)
 
         params = [{"name": m, "in": "path", "required": True, "schema": {"type": "string"}} for m in re.findall(r"(?<!\{)\{([^{}/]+)\}(?!\})", path)]
-        params += [{"name": q["name"], "in": "query", "required": False, "schema": {}, **({"example": q["example"]} if q.get("example") else {})} for q in query]
+        params += [{"name": q["name"], "in": "query", "required": False, "schema": {},
+                    **({"example": q["example"], "recorded": q["example"] != "<redacted>"} if q.get("example") else {})} for q in query]
         for h in req.get("header", []):
             if h.get("disabled"):
                 continue

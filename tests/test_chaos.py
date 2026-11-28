@@ -399,6 +399,60 @@ def test_a_probe_that_is_already_broken_is_left_out_not_a_failed_baseline(tmp_pa
         srv.server_close()
 
 
+def test_probes_whose_names_clash_get_their_own_skipped_case(tmp_path):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            self.send_response(500 if self.path.startswith("/a") else 200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    srv = Upstream(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        out = tmp_path / "res"
+        run_cli([intake_for(tmp_path, post=False), "--base-url", f"http://127.0.0.1:{srv.server_address[1]}", "--experiments",
+                 "proxy-5xx", "--probe", "/a/b", "--probe", "/a-b", "--probe", "/health", "--probe", "/ok", "--baseline-s", "2",
+                 "--fault-s", "2", "--out", str(out)])
+        names = [e["name"] for e in json.loads((out / "chaos.json").read_text())["experiments"]]
+        assert "test_chaos_probe_a_b" in names and "test_chaos_probe_a_b_2" in names and len(names) == len(set(names))
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_the_wait_for_the_target_sits_through_a_starting_gateway(tmp_path):
+    # a container behind a proxy answers 502/503 while it starts; that is not an answer from the API yet
+    assert chaos_run._not_answering((0, "timeout", None, 0)) and chaos_run._not_answering((0, "http", 503, 0))
+    assert not chaos_run._not_answering((0, "http", 500, 0)) and not chaos_run._not_answering((0, "ok", 200, 0))
+    ready_at = time.monotonic() + 4
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            self.send_response(503 if time.monotonic() < ready_at else 200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    srv = Upstream(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        out = tmp_path / "res"
+        r = run_cli([intake_for(tmp_path, post=False), "--base-url", f"http://127.0.0.1:{srv.server_address[1]}", "--experiments",
+                     "proxy-5xx", "--probe", "/health", "--baseline-s", "2", "--fault-s", "2", "--wait-for-target-s", "30",
+                     "--out", str(out)])
+        assert "not healthy before any fault" not in r.stdout, r.stdout
+        status = {e["name"]: e["status"] for e in json.loads((out / "chaos.json").read_text())["experiments"]}
+        assert status["test_chaos_baseline"] == "passed"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 def test_dep_proxy_spec_is_validated(tmp_path, upstream):
     srv, port = echo_server()
     try:

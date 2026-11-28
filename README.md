@@ -39,7 +39,7 @@ do not count, because the same author wrote the flaws and the checks.
 | Fuzzing, GraphQL | Beta | Opt-in (`--types fuzz`). One run on real DVGA found SQL error text returned to the client; before that, the GraphQL mock only. |
 | Chaos (local fault proxy, payload bursts, your own dependency commands) | Beta | Run on the Spring Boot demo with a real PostgreSQL stopped and frozen; found a slow-failure problem (`dep-slow`) that was fixed in the demo and rechecked; the second finding, `dep-blackhole`, was not rechecked after the fix. Not yet rerun on Petstore and DVGA after the 2026-11-27 fixes (both runs stopped at the baseline because of skill bugs, now fixed). Loopback proxies only; HTTPS through the proxy, remote targets and Windows are not checked. |
 | GraphQL input | Beta | One end-to-end run on real DVGA 2.2.0 (security eval and full run). Before that, a GraphQL mock and a seeded local server written for this project. |
-| Postman and curl input | Experimental | Parsed from fixture files only; no real-world collection has been run end to end. |
+| Postman and curl input | Experimental | Parsed from fixture files, and on 2026-11-28 run end to end against the real Petstore with a curl file and a Postman collection written for that run. That run found two false HIGHs in the skill, both fixed. No collection written by someone else has been run yet. |
 | gRPC | Experimental | Unary calls only, needs the optional `grpcurl`, which CI does not install. Run against a local `grpcio` server written for the tests. gRPC load tests (`ghz`) are planned and not generated yet. |
 | Real Petstore, VAmPI and DVGA evals | Done once | One run each on 2026-11-27, recorded in [docs/evals.md](docs/evals.md#real-targets-swagger-petstore-vampi-and-dvga-2026-11-27). crAPI is planned. |
 | GitHub Action, MCP server | Planned | Not started. The MCP server is planned for v0.2 with a gate the agent cannot answer for (see DECISIONS.md, v0.2). |
@@ -106,7 +106,8 @@ What was not done on this target, so you can judge the numbers:
 - Writes and intrusive probes ran only because the database was disposable. HTTPS and authentication were not covered (the demo has none).
 - Chaos cases show no request or response bodies in the report (they are not captured through HTTP). A health probe that already answers
   5xx before any fault is left out of the chaos run (while at least half the probes are healthy) and shown as a skipped case; the
-  functional tests report that endpoint.
+  functional tests report that endpoint. Before that, the chaos run keeps waiting through 502, 503 and 504, which a proxy sends while the
+  container behind it starts.
 - Fuzzing stops sending to an endpoint after 3 requests in a row time out or lose the connection, so an operation that hangs is reported once instead of holding the run.
 
 ### Four public sandbox APIs (read-only)
