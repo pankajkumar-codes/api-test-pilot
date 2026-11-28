@@ -14,6 +14,9 @@ Changes merged after the 0.1.0 tag go here.
   `run_all.py` and `summarize_results.py -o report.html` make, and prints its path. No new dependency.
 
 ### Fixed
+- Mock evals: the clean VAmPI variant could fail on `test_api_views_users_login_user_valid_request`. Like the login contract check, it gets
+  a 400 because the suite never sends spec-example passwords. On a fast machine the login burst test's 429 made it skip, which hid this. It
+  is now listed as a known limitation of the clean variant, next to the contract check. Seen on Python 3.14 under WSL.
 - curl and Postman input, found by running both against the real Petstore (2026-11-28):
   - Query values from the recorded call were optional and left out of the baseline, so `GET /pet/findByStatus` (400 without `status`)
     failed its smoke and positive tests as HIGH and MEDIUM. Recorded values are now sent in the baseline and stay optional. A Postman
