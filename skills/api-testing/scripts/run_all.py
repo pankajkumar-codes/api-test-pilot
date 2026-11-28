@@ -218,7 +218,11 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 2
 
-    out = Path(args.out)
+    # Full paths from here on. On a WSL /mnt/c checkout the working folder can go stale during a long k6 run, and every later
+    # step that turns a relative path into a full one then fails with FileNotFoundError from os.getcwd().
+    out = Path(args.out).resolve()
+    if Path(args.spec).exists():
+        args.spec = str(Path(args.spec).resolve())
     out.mkdir(parents=True, exist_ok=True)
     intake, suite, results = out / "intake.json", out / "suite", out / "results"
     results.mkdir(exist_ok=True)
@@ -267,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     if chaos_xml:
         junits.append(chaos_xml)
     report = out / "report.html"
-    rep = [py, str(HERE / "summarize_results.py"), "--intake", str(intake), "--tests-dir", str(suite), "--k6-dir", str(out / "k6_tests"), "--root", str(out.resolve()), "-o", str(report)]
+    rep = [py, str(HERE / "summarize_results.py"), "--intake", str(intake), "--tests-dir", str(suite), "--k6-dir", str(out / "k6_tests"), "--root", str(out), "-o", str(report)]
     for j in junits:
         rep += ["--junit", str(j)]
     for k in k6_summaries:

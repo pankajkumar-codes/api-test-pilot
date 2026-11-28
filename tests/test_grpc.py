@@ -103,6 +103,13 @@ def test_server_faults_and_leaks_are_found_by_the_security_tests(suite, bug):
     assert bad and all(n.startswith("test_grpc_security::") for n in bad), proc.stdout[-2000:]
 
 
+def test_a_method_that_fails_for_its_valid_message_gets_no_injection_findings(suite):
+    results, proc = run_suite(suite, URL, {**ENV, "FAKE_GRPC_BUGS": "alwaysfail"})
+    bad = failed(results)
+    assert bad and not any("test_injection_" in n for n in bad), proc.stdout[-2000:]
+    assert any("says nothing about injection" in m for _, m in results.values())
+
+
 def test_a_failure_never_prints_the_token(suite):
     _, proc = run_suite(suite, URL, {**ENV, "FAKE_GRPC_BUGS": "noauth"})
     assert "tokA" not in proc.stdout + proc.stderr

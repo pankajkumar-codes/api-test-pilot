@@ -106,4 +106,4 @@ def fuzz_operation(gql: Any, op: Any, spec: dict | None = None) -> None:
     fz.run_cases(f"{op.kind} {op.name}", cases,
                  lambda case: gql.post(case["send"].get("query") or "", case["send"].get("variables"), raw=case["send"].get("raw"),
                                        headers=case["send"].get("headers"), transient="raise", timeout=min(gql.timeout, 10.0)),
-                 cfg, extra_judge=_leak)
+                 cfg, extra_judge=_leak, api=gql)

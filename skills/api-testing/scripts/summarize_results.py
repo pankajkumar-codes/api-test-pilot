@@ -1106,7 +1106,10 @@ def build_command(args) -> str:
     for flag, v in (("--intake", args.intake), ("--title", args.title), ("--base-url", args.base_url)):
         if v:
             parts += [flag, v]
-    parts += ["--tests-dir", args.tests_dir, "--k6-dir", args.k6_dir]
+    # only the folders that were actually given: a default that was never used (no api_tests here) only misleads
+    for flag, v, default in (("--tests-dir", args.tests_dir, "api_tests"), ("--k6-dir", args.k6_dir, "k6_tests")):
+        if v != default:
+            parts += [flag, v]
     if args.root:
         parts += ["--root", args.root]
     return plain(" ".join(shlex.quote(p) for p in parts), 4000)   # scrubbed, since --title or a path could hold a secret
