@@ -387,3 +387,54 @@ def test_password_fields_are_whole_words_not_substrings(petstore_suite):
     for key in ("shipping_address", "spinner", "passenger", "compass", "address", "pinned_at", "secretary"):
         assert not rt.is_password_key(key), key
 
+
+
+class _SlowUvicorn:
+    """Stands in for the uvicorn process: never exits on its own."""
+    stderr = None
+
+    def __init__(self, *a, **k):
+        pass
+
+    def poll(self):
+        return None
+
+    def terminate(self):
+        pass
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def test_a_slow_cold_start_of_the_seeded_app_is_waited_for(tmp_path, monkeypatch):
+    # on a WSL /mnt/c venv the first start took longer than the old 100 x 0.1 s and failed the run
+    import io
+    monkeypatch.setattr(ev, "OUT", tmp_path)
+    monkeypatch.setattr(ev.subprocess, "Popen", _SlowUvicorn)
+    monkeypatch.setattr(ev.time, "sleep", lambda s: None)
+    calls = []
+
+    def urlopen(url, timeout=None):
+        calls.append(url)
+        if len(calls) < 150:
+            raise OSError("connection refused")
+        return io.BytesIO(b"{}")
+
+    monkeypatch.setattr(ev.urllib.request, "urlopen", urlopen)
+    with ev.serve("seeded", "clean") as (base, _, spec):
+        assert base.startswith("http://127.0.0.1:") and spec.read_bytes() == b"{}"
+    assert len(calls) == 150
+
+
+def test_a_seeded_app_that_never_answers_fails_with_the_time_waited(tmp_path, monkeypatch):
+    monkeypatch.setattr(ev, "OUT", tmp_path)
+    monkeypatch.setattr(ev, "UVICORN_START_S", 0.3)
+    monkeypatch.setattr(ev.subprocess, "Popen", _SlowUvicorn)
+
+    def urlopen(url, timeout=None):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(ev.urllib.request, "urlopen", urlopen)
+    with pytest.raises(RuntimeError, match="did not answer within 0 s"):
+        with ev.serve("seeded", "clean"):
+            pass

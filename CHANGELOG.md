@@ -28,6 +28,9 @@ Changes merged after the 0.1.0 tag go here.
     folder it was started in, by name. On a WSL `/mnt/c` checkout the working folder
     went stale during the 4-minute k6 load run, and k6 stress, k6 spike and the report then failed with `FileNotFoundError` from `os.getcwd()`.
   - The report's "Rerun with" hint named the default `--tests-dir api_tests --k6-dir k6_tests` even when they were not given.
+  - Evals: the seeded FastAPI target gave uvicorn 10 s to start (100 tries of 0.1 s). A cold start from a venv on a WSL `/mnt/c` drive
+    took longer, so `test_driver_runs_the_real_fastapi_target` failed with "uvicorn did not start" (twice, Python 3.14, 2026-11-28 and -29)
+    while the same app started fine a minute later. It now waits up to 60 s.
 - Mock evals: the clean VAmPI variant could fail on `test_api_views_users_login_user_valid_request`. Like the login contract check, it gets
   a 400 because the suite never sends spec-example passwords. On a fast machine the login burst test's 429 made it skip, which hid this. It
   is now listed as a known limitation of the clean variant, next to the contract check. Seen on Python 3.14 under WSL.
