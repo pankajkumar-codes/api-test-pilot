@@ -3,7 +3,8 @@
 
 It understands the arguments the generated suites pass (-plaintext, -H, -d @, -proto, -import-path, -max-time, -format, host and method)
 and answers the way grpcurl does: JSON on stdout with exit 0, or `ERROR:` with Code and Message on stderr with exit 64.
-Seeded flaws come from FAKE_GRPC_BUGS (comma separated): noauth, crash, leak, acceptsbad, reflection, badshape, slow.
+Seeded flaws come from FAKE_GRPC_BUGS (comma separated): noauth, crash, leak, acceptsbad, reflection, badshape, slow,
+alwaysfail (CreatePet fails with Internal even for a valid message).
 """
 import json
 import os
@@ -86,6 +87,8 @@ def main(argv: list[str]) -> None:
             die("InvalidArgument", "page_size must be >= 0")
         print(json.dumps({"pets": list(PETS.values())[: size or 10]}))
     elif name == "CreatePet":
+        if "alwaysfail" in BUGS:
+            die("Internal", "storage offline")
         n = msg.get("name", "")
         if not isinstance(n, str) or not n or len(n) > 100:
             if "acceptsbad" not in BUGS:

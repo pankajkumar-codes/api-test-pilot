@@ -228,7 +228,7 @@ def security(it: Intake, mod: Module) -> list[str]:
         mod.add(f"{table} = [\n{rows},\n]\n", is_test=False)
         mod.add(I + f'@pytest.mark.parametrize("label,change", {table}, ids=[c[0] for c in {table}])\n'
                 f"def {mod.unique('test_injection_' + m['name'])}(grpc, label, change):\n    m = METHODS[{m['id']!r}]\n"
-                "    res = grpc.call(m, override=change)\n    gr.expect_injection_safe(res, label)\n")
+                "    res = grpc.call(m, override=change)\n    gr.expect_injection_safe(res, label, grpc, m)\n")
     return notes
 
 

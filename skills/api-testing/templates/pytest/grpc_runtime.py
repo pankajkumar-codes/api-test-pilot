@@ -310,8 +310,22 @@ def expect_no_leak(res: GrpcResult) -> None:
         gfail(res, "the status message or body exposes stack traces, file paths or database errors", "MEDIUM", "API8:2023 security misconfiguration")
 
 
-def expect_injection_safe(res: GrpcResult, what: str = "") -> None:
+_VALID_CALL_FAULT: dict[str, bool] = {}
+
+
+def _fails_on_valid_call(grpc: Any, method: Method) -> bool:
+    """Whether the method's own baseline message already ends in a server fault (asked once per method and run)."""
+    if method.full not in _VALID_CALL_FAULT:
+        res = grpc.call(method)
+        _VALID_CALL_FAULT[method.full] = res.code in SERVER_FAULTS or res.timed_out
+    return _VALID_CALL_FAULT[method.full]
+
+
+def expect_injection_safe(res: GrpcResult, what: str = "", grpc: Any = None, method: Method | None = None) -> None:
     if res.code in SERVER_FAULTS or res.timed_out:
+        if grpc is not None and method is not None and _fails_on_valid_call(grpc, method):
+            pytest.skip(f"{what or 'injection string'}: the method also fails ({res.code}) for its normal message, so this fault "
+                        "says nothing about injection (the positive test reports it)")
         gfail(res, f"{what or 'injection string'}: server fault {res.code}", "HIGH", "API8:2023 injection")
     expect_no_leak(res)
 

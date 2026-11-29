@@ -23,6 +23,13 @@ Highest-value payloads come first, so a small budget still covers them.
 5xx on malformed input (MEDIUM), connection reset or hang/timeout (MEDIUM; after 3 timeouts or dropped connections in a row the endpoint gets no more cases), stack trace/database error/file content in a response (HIGH), sensitive fields in an error body (MEDIUM),
 CRLF reflected into a header (HIGH), slow answers over `APITEST_FUZZ_SLOW_MS` (MEDIUM, possible ReDoS). A 4xx is the correct answer to bad input and is never a finding.
 
+**When the server stops answering.** If the first request to an endpoint cannot even connect and the server does not answer a plain GET
+of the base URL, the target is down: the endpoint is skipped as "target unreachable" (`APITEST_UNREACHABLE=fail` makes it a failure) instead
+of being reported as crashes. A connection dropped in the middle of a request, or refused after one was dropped, is still a finding. After an
+endpoint ends with requests that hang or lose the connection, the next endpoint first waits for the server to answer again (up to
+`APITEST_HANG_WAIT_S`, default 60 s) and is skipped if it never does, so one operation that holds the server (DVGA's `systemUpdate`) is not
+blamed on the operations after it.
+
 ## Limits (env vars can lower the hard caps, never raise them)
 | Variable | Default | Hard cap |
 |----------|---------|----------|

@@ -125,7 +125,7 @@ def config(local: bool = False) -> Config:
     )
 
 
-_state: dict = {"sent": 0, "last": 0.0, "per": {}, "cut": [], "seen": set()}
+_state: dict = {"sent": 0, "last": 0.0, "per": {}, "cut": [], "seen": set(), "stalled": None, "gave_up": False}
 
 
 def _wanted() -> list[str]:
@@ -410,15 +410,44 @@ def fuzz_endpoint(api: Any, ep: Any, spec: dict | None = None) -> None:
     if not cases:
         pytest.skip("nothing to fuzz on this endpoint (no body, query or path parameters)")
     run_cases(f"{ep.method} {ep.path}", cases, lambda case: api.send(ep, timeout=min(api.timeout, 10.0), transient="raise", **case["send"]),
-              cfg)
+              cfg, api=api)
 
 
-def run_cases(title: str, cases: list[dict], send: Any, cfg: Config, extra_judge: Any = None) -> None:
+def _wait_after_stall(title: str, api: Any) -> None:
+    """An earlier endpoint left the server hung (DVGA's systemUpdate holds it 20-50 s). Wait for it to answer again before this
+    endpoint starts, so its cases are not blamed for the earlier stall; skip if it never comes back."""
+    stalled = _state.get("stalled")
+    if not stalled or api is None:
+        return
+    msg = (f"not run: the server stopped answering while fuzzing {stalled} and had not recovered "
+           f"{rt.hang_wait_seconds():.0f} s later (APITEST_HANG_WAIT_S)")
+    if _state["gave_up"]:
+        # one full wait already ran out; a server that is down for good must not cost that wait again on every endpoint
+        if not api._still_answering():
+            pytest.skip(msg)
+    elif not api._still_answering() and api._wait_until_answering() is None:
+        _state["gave_up"] = True
+        pytest.skip(msg)
+    _state["stalled"], _state["gave_up"] = None, False
+
+
+def _unreachable(title: str, exc: BaseException) -> None:
+    """The very first requests could not even connect: the target is down, which says nothing about this endpoint."""
+    msg = f"{rt.UNREACHABLE_PREFIX}: could not connect while fuzzing {title} ({type(exc).__name__})"
+    if rt.unreachable_mode() == "fail":
+        pytest.fail(msg + "; failing because APITEST_UNREACHABLE=fail", pytrace=False)
+    pytest.skip(msg + "; no verdict on the API (APITEST_UNREACHABLE=fail makes it a failure)")
+
+
+def run_cases(title: str, cases: list[dict], send: Any, cfg: Config, extra_judge: Any = None, api: Any = None) -> None:
     """Send each case through `send(case)` (which must raise requests exceptions untouched), judge the answers and fail with
-    a ranked list of findings. Shared by REST and GraphQL fuzzing."""
+    a ranked list of findings. Shared by REST and GraphQL fuzzing. `api` (an rt.Api) lets the run check whether the server
+    still answers: after an earlier endpoint hung it, and when the first requests cannot connect at all."""
+    _wait_after_stall(title, api)
     findings: list[dict] = []
     seen: set[tuple] = set()
     sent = 0
+    answered = 0
     hung_in_a_row = 0
     _state["per"].setdefault(title, 0)
     for case in cases:
@@ -432,18 +461,24 @@ def run_cases(title: str, cases: list[dict], send: Any, cfg: Config, extra_judge
         sent += 1
         try:
             resp = send(case)
-        except requests.exceptions.Timeout as exc:
-            hung_in_a_row += 1
-            findings.append({"kind": "timeout", "sev": "MEDIUM", "case": case["label"], "msg": "request hung or timed out",
-                             "repro": _repro(exc)})
-            continue
-        except requests.exceptions.ConnectionError as exc:
-            hung_in_a_row += 1
-            findings.append({"kind": "connection", "sev": "MEDIUM", "case": case["label"],
-                             "msg": "connection dropped or reset: the server may have crashed", "repro": _repro(exc)})
-            continue
-        except (requests.exceptions.RequestException, UnicodeError, ValueError, TypeError):
+        except requests.exceptions.RequestException as exc:
+            # nothing answered yet and nothing was dropped mid-request: the target was down before this endpoint started
+            if not answered and not findings and rt.is_connect_failure(exc) and (api is None or not api._still_answering()):
+                _unreachable(title, exc)
+            if isinstance(exc, requests.exceptions.Timeout):
+                hung_in_a_row += 1
+                findings.append({"kind": "timeout", "sev": "MEDIUM", "case": case["label"], "msg": "request hung or timed out",
+                                 "repro": _repro(exc)})
+                continue
+            if isinstance(exc, requests.exceptions.ConnectionError):
+                hung_in_a_row += 1
+                findings.append({"kind": "connection", "sev": "MEDIUM", "case": case["label"],
+                                 "msg": "connection dropped or reset: the server may have crashed", "repro": _repro(exc)})
+                continue
             continue  # the client library wouldn't build the request; not a server problem
+        except (UnicodeError, ValueError, TypeError):
+            continue
+        answered += 1
         hung_in_a_row = 0
         verdicts = judge(resp, cfg) + (extra_judge(resp) if extra_judge else [])
         for kind, sev, msg in verdicts:
@@ -452,6 +487,8 @@ def run_cases(title: str, cases: list[dict], send: Any, cfg: Config, extra_judge
                 continue
             seen.add(key)
             findings.append({"kind": kind, "sev": sev, "case": case["label"], "msg": msg, "repro": rt.curl_of(resp)})
+    if hung_in_a_row:
+        _state["stalled"] = title  # the next endpoint waits for the server first
     if findings:
         order = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
         findings.sort(key=lambda f: order.get(f["sev"], 3))

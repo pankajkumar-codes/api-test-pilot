@@ -164,7 +164,6 @@ def test_an_unpaced_run_has_no_burst_pass(tmp_path, server):
 
 
 def test_pacing_and_local_target_are_read_the_way_the_suite_and_the_gate_read_them(tmp_path):
-    sys.path.insert(0, str(SCRIPTS))
     import run_all
     assert run_all.is_paced({"APITEST_RPS": "5"}) and run_all.is_paced({"APITEST_DELAY_MS": "100"})
     assert not run_all.is_paced({}) and not run_all.is_paced({"APITEST_RPS": "0", "APITEST_DELAY_MS": ""})
@@ -301,3 +300,21 @@ def test_k6_writes_flag_generates_write_requests_and_never_sets_the_run_time_var
 def test_k6_writes_needs_k6(tmp_path):
     p = _run_all(tmp_path, "--k6-writes")
     assert p.returncode == 2 and "--k6-writes needs --k6" in p.stderr
+
+
+def test_relative_paths_become_full_paths_before_any_step_runs(tmp_path, monkeypatch):
+    """A stale working folder (WSL /mnt/c during a long k6 run) must not break later steps: they all get full paths."""
+    import run_all
+    (tmp_path / "s.json").write_text(json.dumps(SPEC))
+    monkeypatch.chdir(tmp_path)
+    seen = []
+    monkeypatch.setattr(run_all, "run", lambda cmd, env=None: seen.append(cmd) or 0)
+    (tmp_path / "deps.json").write_text("{}")
+    run_all.main(["s.json", "--out", "out", "--base-url", "http://127.0.0.1:1", "--chaos", "--dependency-config", "deps.json",
+                  "--allow-hooks"])
+    assert run_all.CWD == str(tmp_path)
+    intake_cmd = next(c for c in seen if c[1].endswith("intake.py"))
+    assert intake_cmd[2] == str(tmp_path / "s.json") and intake_cmd[4] == str(tmp_path / "out" / "intake.json")
+    gen = next(c for c in seen if c[1].endswith("gen_pytest.py"))
+    assert gen[2] == str(tmp_path / "out" / "intake.json") and gen[4] == str(tmp_path / "out" / "suite")
+    monkeypatch.setattr(run_all, "CWD", None)

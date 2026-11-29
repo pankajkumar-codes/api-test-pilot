@@ -109,6 +109,8 @@ What was not done on this target, so you can judge the numbers:
   functional tests report that endpoint. Before that, the chaos run keeps waiting through 502, 503 and 504, which a proxy sends while the
   container behind it starts.
 - Fuzzing stops sending to an endpoint after 3 requests in a row time out or lose the connection, so an operation that hangs is reported once instead of holding the run.
+  The next endpoint waits for the server to answer again first, and a target that is down before fuzzing starts is a skip ("target unreachable"), not crash findings.
+- gRPC injection tests skip when the method also fails for its normal message, as REST injection tests do with a 5xx.
 
 ### Four public sandbox APIs (read-only)
 

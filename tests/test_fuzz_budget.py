@@ -155,3 +155,121 @@ def test_a_timeout_between_answers_does_not_stop_the_endpoint(fz):
     with pytest.raises(pytest.fail.Exception):
         fz.run_cases("query flaky", cases, send, fz.config(local=True))
     assert len(sent) == 8
+
+
+def _refused():
+    import requests
+    from urllib3 import exceptions as u3
+    return requests.exceptions.ConnectionError(u3.MaxRetryError(None, "/", u3.NewConnectionError(None, "refused")))
+
+
+class FakeApi:
+    """Stands in for rt.Api's reachability checks."""
+    def __init__(self, answering=True, recovers_after=None):
+        self.answering, self.recovers_after, self.waited = answering, recovers_after, 0
+
+    def _still_answering(self):
+        return self.answering
+
+    def _wait_until_answering(self):
+        self.waited += 1
+        return self.recovers_after
+
+
+def test_a_target_that_is_down_from_the_start_is_a_skip_not_crash_findings(fz):
+    sent = []
+
+    def send(case):
+        sent.append(case["label"])
+        raise _refused()
+
+    cases = [{"label": f"c{i}", "send": {}} for i in range(40)]
+    with pytest.raises(pytest.skip.Exception) as exc:
+        fz.run_cases("GET /down", cases, send, fz.config(local=True), api=FakeApi(answering=False))
+    assert len(sent) == 1 and "target unreachable" in str(exc.value)
+
+
+def test_a_refused_connection_after_a_dropped_one_is_still_a_crash_finding(fz):
+    import requests
+    calls = []
+
+    def send(case):
+        calls.append(1)
+        if len(calls) == 1:
+            raise requests.exceptions.ConnectionError("Connection aborted: reset by peer")
+        raise _refused()
+
+    cases = [{"label": f"c{i}", "send": {}} for i in range(10)]
+    with pytest.raises(pytest.fail.Exception) as exc:
+        fz.run_cases("POST /crash", cases, send, fz.config(local=True), api=FakeApi(answering=False))
+    assert "the server may have crashed" in str(exc.value)
+
+
+def test_after_a_stall_the_next_endpoint_waits_for_the_server_first(fz):
+    import requests
+
+    def hang(case):
+        raise requests.exceptions.ReadTimeout("read timed out")
+
+    cases = [{"label": f"c{i}", "send": {}} for i in range(10)]
+    with pytest.raises(pytest.fail.Exception):
+        fz.run_cases("mutation systemUpdate", cases, hang, fz.config(local=True), api=FakeApi())
+    api = FakeApi(answering=False, recovers_after=12.0)
+    sent = []
+
+    def ok(case):
+        sent.append(case["label"])
+        import datetime
+        r = requests.Response()
+        r.status_code, r._content, r.elapsed = 400, b"{}", datetime.timedelta(milliseconds=3)
+        r.request = requests.Request("POST", "http://127.0.0.1:1/graphql").prepare()
+        return r
+
+    fz.run_cases("query systemHealth", cases, ok, fz.config(local=True), api=api)
+    assert api.waited == 1 and len(sent) == 10
+    # the stall is cleared once the server answered: the next endpoint does not wait again
+    api2 = FakeApi(answering=False, recovers_after=1.0)
+    fz.run_cases("query systemDebug", cases, ok, fz.config(local=True), api=api2)
+    assert api2.waited == 0
+
+
+def test_after_a_stall_that_never_ends_the_next_endpoint_is_skipped(fz):
+    import requests
+
+    def hang(case):
+        raise requests.exceptions.ReadTimeout("read timed out")
+
+    cases = [{"label": f"c{i}", "send": {}} for i in range(10)]
+    with pytest.raises(pytest.fail.Exception):
+        fz.run_cases("mutation systemUpdate", cases, hang, fz.config(local=True), api=FakeApi())
+    with pytest.raises(pytest.skip.Exception) as exc:
+        fz.run_cases("query systemHealth", cases, hang, fz.config(local=True), api=FakeApi(answering=False, recovers_after=None))
+    assert "stopped answering while fuzzing mutation systemUpdate" in str(exc.value)
+
+
+def test_a_server_down_for_good_costs_one_full_wait_not_one_per_endpoint(fz):
+    import requests
+
+    def hang(case):
+        raise requests.exceptions.ReadTimeout("read timed out")
+
+    cases = [{"label": f"c{i}", "send": {}} for i in range(10)]
+    with pytest.raises(pytest.fail.Exception):
+        fz.run_cases("POST /crash", cases, hang, fz.config(local=True), api=FakeApi())
+    dead = FakeApi(answering=False, recovers_after=None)
+    for title in ("GET /a", "GET /b", "GET /c"):
+        with pytest.raises(pytest.skip.Exception):
+            fz.run_cases(title, cases, hang, fz.config(local=True), api=dead)
+    assert dead.waited == 1
+    # if it comes back later, the next endpoint runs and the marks are cleared
+    import datetime
+
+    def ok(case):
+        r = requests.Response()
+        r.status_code, r._content, r.elapsed = 400, b"{}", datetime.timedelta(milliseconds=3)
+        r.request = requests.Request("GET", "http://127.0.0.1:1/").prepare()
+        return r
+
+    back = FakeApi(answering=True)
+    fz.run_cases("GET /d", cases, ok, fz.config(local=True), api=back)
+    assert fz._state["stalled"] is None and fz._state["gave_up"] is False

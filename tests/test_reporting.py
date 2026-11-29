@@ -532,6 +532,8 @@ def test_cli_errors_and_output_modes(tmp_path):
     assert proc.stdout.startswith("# Test report — API — 2026-11-12") and proc.stderr == ""
     proc = summarize("--junit", p, "-o", tmp_path / "sub" / "dir" / "r.md")
     assert (tmp_path / "sub" / "dir" / "r.md").exists() and "Rerun with:" in proc.stderr and "summarize_results.py --junit" in proc.stderr
+    # the hint names only the folders that were given, never unused defaults
+    assert "api_tests" not in proc.stderr and "k6_tests" not in proc.stderr
 
 
 def test_base_url_is_syntax_checked_only_never_classified(tmp_path):

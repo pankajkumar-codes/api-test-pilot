@@ -43,9 +43,12 @@ sys.path.insert(0, str(HERE))
 from safety_gate import is_local_host, target_host  # noqa: E402
 
 
+CWD: str | None = None   # the folder run_all started in; each step is started there by name, not through a possibly stale handle
+
+
 def run(cmd: list[str], env: dict | None = None) -> int:
     print("$ " + " ".join(shlex.quote(c) for c in cmd), flush=True)
-    return subprocess.run(cmd, env=env).returncode
+    return subprocess.run(cmd, env=env, cwd=CWD).returncode
 
 
 PACING_VARS = ("APITEST_RPS", "APITEST_DELAY_MS")
@@ -218,7 +221,15 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 2
 
-    out = Path(args.out)
+    # Full paths from here on. On a WSL /mnt/c checkout the working folder can go stale during a long k6 run, and every later
+    # step that turns a relative path into a full one then fails with FileNotFoundError from os.getcwd().
+    global CWD
+    CWD = str(Path.cwd())
+    out = Path(args.out).resolve()
+    if Path(args.spec).exists():
+        args.spec = str(Path(args.spec).resolve())
+    if args.dependency_config:
+        args.dependency_config = str(Path(args.dependency_config).resolve())
     out.mkdir(parents=True, exist_ok=True)
     intake, suite, results = out / "intake.json", out / "suite", out / "results"
     results.mkdir(exist_ok=True)
@@ -267,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     if chaos_xml:
         junits.append(chaos_xml)
     report = out / "report.html"
-    rep = [py, str(HERE / "summarize_results.py"), "--intake", str(intake), "--tests-dir", str(suite), "--k6-dir", str(out / "k6_tests"), "--root", str(out.resolve()), "-o", str(report)]
+    rep = [py, str(HERE / "summarize_results.py"), "--intake", str(intake), "--tests-dir", str(suite), "--k6-dir", str(out / "k6_tests"), "--root", str(out), "-o", str(report)]
     for j in junits:
         rep += ["--junit", str(j)]
     for k in k6_summaries:
