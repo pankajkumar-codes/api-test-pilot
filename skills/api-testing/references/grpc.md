@@ -31,6 +31,8 @@ Well-known types (`google.protobuf.*`) are known without their files.
 - **security**: reflection left open, status messages that leak stack traces, paths or database errors, injection strings in every string field.
   When an injection string gets a server fault, the method's own baseline message is sent once; if that fails too, the injection test skips
   (the fault says nothing about injection, and the positive test already reports it). REST does the same with a 5xx.
+  The baseline is asked once per method and run, right after the first faulting string: if that string took the server down, the baseline
+  fails too and the rest of the method's injection tests skip. A skip there means "no verdict", not "clean".
 All status codes are shown as in the gRPC spec (`NOT_FOUND`); reports show the HTTP-shaped equivalent next to them.
 
 ## Not covered

@@ -309,8 +309,12 @@ def test_relative_paths_become_full_paths_before_any_step_runs(tmp_path, monkeyp
     monkeypatch.chdir(tmp_path)
     seen = []
     monkeypatch.setattr(run_all, "run", lambda cmd, env=None: seen.append(cmd) or 0)
-    run_all.main(["s.json", "--out", "out", "--base-url", "http://127.0.0.1:1"])
+    (tmp_path / "deps.json").write_text("{}")
+    run_all.main(["s.json", "--out", "out", "--base-url", "http://127.0.0.1:1", "--chaos", "--dependency-config", "deps.json",
+                  "--allow-hooks"])
+    assert run_all.CWD == str(tmp_path)
     intake_cmd = next(c for c in seen if c[1].endswith("intake.py"))
     assert intake_cmd[2] == str(tmp_path / "s.json") and intake_cmd[4] == str(tmp_path / "out" / "intake.json")
     gen = next(c for c in seen if c[1].endswith("gen_pytest.py"))
     assert gen[2] == str(tmp_path / "out" / "intake.json") and gen[4] == str(tmp_path / "out" / "suite")
+    monkeypatch.setattr(run_all, "CWD", None)

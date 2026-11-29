@@ -245,3 +245,31 @@ def test_after_a_stall_that_never_ends_the_next_endpoint_is_skipped(fz):
     with pytest.raises(pytest.skip.Exception) as exc:
         fz.run_cases("query systemHealth", cases, hang, fz.config(local=True), api=FakeApi(answering=False, recovers_after=None))
     assert "stopped answering while fuzzing mutation systemUpdate" in str(exc.value)
+
+
+def test_a_server_down_for_good_costs_one_full_wait_not_one_per_endpoint(fz):
+    import requests
+
+    def hang(case):
+        raise requests.exceptions.ReadTimeout("read timed out")
+
+    cases = [{"label": f"c{i}", "send": {}} for i in range(10)]
+    with pytest.raises(pytest.fail.Exception):
+        fz.run_cases("POST /crash", cases, hang, fz.config(local=True), api=FakeApi())
+    dead = FakeApi(answering=False, recovers_after=None)
+    for title in ("GET /a", "GET /b", "GET /c"):
+        with pytest.raises(pytest.skip.Exception):
+            fz.run_cases(title, cases, hang, fz.config(local=True), api=dead)
+    assert dead.waited == 1
+    # if it comes back later, the next endpoint runs and the marks are cleared
+    import datetime
+
+    def ok(case):
+        r = requests.Response()
+        r.status_code, r._content, r.elapsed = 400, b"{}", datetime.timedelta(milliseconds=3)
+        r.request = requests.Request("GET", "http://127.0.0.1:1/").prepare()
+        return r
+
+    back = FakeApi(answering=True)
+    fz.run_cases("GET /d", cases, ok, fz.config(local=True), api=back)
+    assert fz._state["stalled"] is None and fz._state["gave_up"] is False

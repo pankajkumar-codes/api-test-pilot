@@ -20,10 +20,12 @@ Changes merged after the 0.1.0 tag go here.
     the endpoint as "target unreachable".
   - Fuzz: after DVGA's `systemUpdate` held the server, the next operations (`systemDiagnostics`, `systemDebug`, `systemHealth`) each got
     3 timeouts and a MEDIUM of their own. The next endpoint now waits for the server to answer again (up to `APITEST_HANG_WAIT_S`) and is
-    skipped if it never does. REST and GraphQL fuzzing share this.
+    skipped if it never does. Once one wait has run out, later endpoints only check once and skip at once, so a server that is down for
+    good costs one wait, not one per endpoint. REST and GraphQL fuzzing share this.
   - gRPC: a method that fails for its own valid message (grpcbin's `SpecificError`) gave a false HIGH injection finding for every string.
     The injection test now sends the baseline message once and skips when that fails too, as REST does.
-  - `run_all.py` turns `--out` and the spec path into full paths before the first step. On a WSL `/mnt/c` checkout the working folder
+  - `run_all.py` turns `--out`, the spec and `--dependency-config` into full paths before the first step, and starts every step in the
+    folder it was started in, by name. On a WSL `/mnt/c` checkout the working folder
     went stale during the 4-minute k6 load run, and k6 stress, k6 spike and the report then failed with `FileNotFoundError` from `os.getcwd()`.
   - The report's "Rerun with" hint named the default `--tests-dir api_tests --k6-dir k6_tests` even when they were not given.
 - Mock evals: the clean VAmPI variant could fail on `test_api_views_users_login_user_valid_request`. Like the login contract check, it gets

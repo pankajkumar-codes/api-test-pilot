@@ -125,7 +125,7 @@ def config(local: bool = False) -> Config:
     )
 
 
-_state: dict = {"sent": 0, "last": 0.0, "per": {}, "cut": [], "seen": set(), "stalled": None}
+_state: dict = {"sent": 0, "last": 0.0, "per": {}, "cut": [], "seen": set(), "stalled": None, "gave_up": False}
 
 
 def _wanted() -> list[str]:
@@ -419,10 +419,16 @@ def _wait_after_stall(title: str, api: Any) -> None:
     stalled = _state.get("stalled")
     if not stalled or api is None:
         return
-    if not api._still_answering() and api._wait_until_answering() is None:
-        pytest.skip(f"not run: the server stopped answering while fuzzing {stalled} and had not recovered "
-                    f"{rt.hang_wait_seconds():.0f} s later (APITEST_HANG_WAIT_S)")
-    _state["stalled"] = None
+    msg = (f"not run: the server stopped answering while fuzzing {stalled} and had not recovered "
+           f"{rt.hang_wait_seconds():.0f} s later (APITEST_HANG_WAIT_S)")
+    if _state["gave_up"]:
+        # one full wait already ran out; a server that is down for good must not cost that wait again on every endpoint
+        if not api._still_answering():
+            pytest.skip(msg)
+    elif not api._still_answering() and api._wait_until_answering() is None:
+        _state["gave_up"] = True
+        pytest.skip(msg)
+    _state["stalled"], _state["gave_up"] = None, False
 
 
 def _unreachable(title: str, exc: BaseException) -> None:
