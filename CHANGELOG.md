@@ -8,6 +8,9 @@ versions follow [Semantic Versioning](https://semver.org/). Nothing has been tag
 Changes merged after the 0.1.0 tag go here.
 
 ### Added
+- Docs: the final pre-launch run (2026-11-29, main `e69c0bd`) in `docs/evals.md`, covering every block of the run sheet (unit tests, mock evals,
+  real Petstore, VAmPI and DVGA security evals and full runs, a Petstore soak, curl, Postman, gRPC on grpcbin, `spec_diff.py`, the Spring Boot
+  demo and JSONPlaceholder), with a short summary in the README. `spec_diff.py` moves from Experimental to Beta on the Petstore 1.0.0 to 1.0.29 diff.
 - Docs: first recorded runs against the real Swagger Petstore, VAmPI and DVGA, one run each, in `docs/evals.md`, with a short summary in the
   README. GraphQL input and GraphQL fuzzing move from Experimental to Beta on the DVGA run; security stays Beta.
 - `evals/run_evals.py --real` also writes `report.html` (and `report.json`) next to `report.md`, the same self-contained page that
