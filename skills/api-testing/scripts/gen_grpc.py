@@ -20,6 +20,8 @@ MAX_DEPTH = 3
 MAX_EDGE_FIELDS = 4
 INT32 = (2 ** 31 - 1, -2 ** 31)
 INT64 = ("9223372036854775807", "-9223372036854775808")
+UINT32_MAX = 4294967295
+UINT64_MAX = "18446744073709551615"     # 64-bit numbers travel as strings in proto JSON
 
 
 class Intake:
@@ -171,9 +173,13 @@ def edge(it: Intake, mod: Module) -> None:
             elif f["kind"] == "scalar" and f["type"] == "string" and not ID_RE.search(f["name"]):
                 cases += [(f"{key}_empty", {key: ""}), (f"{key}_unicode", {key: "héllo € \U0001F600 ‮"}),
                           (f"{key}_control_chars", {key: "a\x00b\x1f\r\n"}), (f"{key}_100k_chars", {key: Expr('"A" * 100000')})]
-            elif f["kind"] == "scalar" and f["type"] in ("int32", "sint32", "sfixed32", "uint32", "fixed32"):
+            elif f["kind"] == "scalar" and f["type"] in ("uint32", "fixed32"):    # a negative number cannot even be encoded
+                cases += [(f"{key}_zero", {key: 0}), (f"{key}_uint32_max", {key: UINT32_MAX})]
+            elif f["kind"] == "scalar" and f["type"] in ("int32", "sint32", "sfixed32"):
                 cases += [(f"{key}_zero", {key: 0}), (f"{key}_negative", {key: -1}), (f"{key}_int32_max", {key: INT32[0]}), (f"{key}_int32_min", {key: INT32[1]})]
-            elif f["kind"] == "scalar" and f["type"] in ("int64", "sint64", "sfixed64", "uint64", "fixed64"):
+            elif f["kind"] == "scalar" and f["type"] in ("uint64", "fixed64"):
+                cases += [(f"{key}_zero", {key: "0"}), (f"{key}_uint64_max", {key: UINT64_MAX})]
+            elif f["kind"] == "scalar" and f["type"] in ("int64", "sint64", "sfixed64"):
                 cases += [(f"{key}_zero", {key: "0"}), (f"{key}_int64_max", {key: INT64[0]}), (f"{key}_int64_min", {key: INT64[1]})]
             elif f["kind"] == "enum":
                 cases += [(f"{key}_unknown_number", {key: 99}), (f"{key}_zero", {key: 0})]
@@ -190,7 +196,7 @@ def edge(it: Intake, mod: Module) -> None:
         mod.add(f'@pytest.mark.parametrize("label,change", {table}, ids=[c[0] for c in {table}])\n'
                 f"def {mod.unique('test_' + m['name'] + '_edge')}(grpc, label, change):\n    m = METHODS[{m['id']!r}]\n"
                 "    res = grpc.call(m, message={}) if change is None else grpc.call(m, override=change)\n"
-                "    gr.expect_graceful(res, label)\n")
+                "    gr.expect_graceful(res, label, grpc, m)\n")
 
 
 def contract(it: Intake, mod: Module) -> None:

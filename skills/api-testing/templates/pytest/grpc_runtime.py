@@ -93,6 +93,7 @@ class GrpcResult:
     unreachable: bool = False
     timed_out: bool = False
     stderr: str = ""
+    local: bool = False         # grpcurl failed before anything reached the server
 
     @property
     def ok(self) -> bool:
@@ -226,6 +227,9 @@ class Grpc(Api):
                 gfail(None, msg + "; failing because this is a reachability check (APITEST_UNREACHABLE=skip makes it a skip)")
             pytest.skip(msg + "; no verdict on the API (APITEST_UNREACHABLE=fail makes it a failure)")
         rt.record_exchange(res.as_response(self.base_url))
+        if res.local:
+            pytest.skip(f"grpcurl could not build or send the request for {name}, so nothing reached the server and there is no "
+                        f"verdict on the API: {res.message[:200]}")
         return res
 
 
@@ -269,8 +273,8 @@ def _parse(name: str, returncode: int, out: str, err: str, elapsed: float, sent:
         return GrpcResult(name, canonical_code(code.group(1)), (msg.group(1) if msg else "").strip(), None, elapsed, sent, argv, stderr=err)
     if _DIAL_RE.search(err) and "Failed to dial" in err:
         return GrpcResult(name, "UNAVAILABLE", err.strip()[:300], None, elapsed, sent, argv, unreachable=True, stderr=err)
-    # grpcurl could not even build the request (bad JSON for the message type, missing method): not a server answer
-    return GrpcResult(name, "UNKNOWN", err.strip()[:300], None, elapsed, sent, argv, stderr=err)
+    # grpcurl could not even build the request (a value the field type cannot hold, a missing method): not a server answer
+    return GrpcResult(name, "UNKNOWN", err.strip()[:300], None, elapsed, sent, argv, stderr=err, local=True)
 
 
 # --------------------------------------------------------------------------- expectations
@@ -286,8 +290,11 @@ def expect_code(res: GrpcResult, codes: Any, what: str = "") -> None:
         gfail(res, f"{what or 'call'}: expected {'/'.join(sorted(allowed))}, got {res.code}", "MEDIUM" if res.code in SERVER_FAULTS else None)
 
 
-def expect_graceful(res: GrpcResult, what: str = "") -> None:
+def expect_graceful(res: GrpcResult, what: str = "", grpc: Any = None, method: Method | None = None) -> None:
     """Unusual input: any handled outcome (OK or a client error) is fine; a server fault is not."""
+    if (res.timed_out or res.code in SERVER_FAULTS) and grpc is not None and method is not None and _fails_on_valid_call(grpc, method):
+        pytest.skip(f"{what or 'unusual input'}: the method also fails ({res.code}) for its normal message, so this fault says "
+                    "nothing about this input (the positive test reports it)")
     if res.timed_out:
         gfail(res, f"{what or 'unusual input'}: no answer within the time limit", "MEDIUM")
     if res.code in SERVER_FAULTS:

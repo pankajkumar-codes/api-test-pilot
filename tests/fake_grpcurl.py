@@ -4,7 +4,8 @@
 It understands the arguments the generated suites pass (-plaintext, -H, -d @, -proto, -import-path, -max-time, -format, host and method)
 and answers the way grpcurl does: JSON on stdout with exit 0, or `ERROR:` with Code and Message on stderr with exit 64.
 Seeded flaws come from FAKE_GRPC_BUGS (comma separated): noauth, crash, leak, acceptsbad, reflection, badshape, slow,
-alwaysfail (CreatePet fails with Internal even for a valid message).
+alwaysfail (CreatePet fails with Internal even for a valid message), localerr (a negative ListPets page size fails inside grpcurl,
+before anything is sent, the way real grpcurl fails to encode -1 into an unsigned field).
 """
 import json
 import os
@@ -83,6 +84,9 @@ def main(argv: list[str]) -> None:
         print(json.dumps(out))
     elif name == "ListPets":
         size = msg.get("pageSize", msg.get("page_size", 0))
+        if "localerr" in BUGS and isinstance(size, int) and size < 0:
+            sys.stderr.write(f'Error invoking method "{method}": error getting request data: strconv.ParseUint: parsing "{size}": invalid syntax\n')
+            sys.exit(1)
         if not isinstance(size, int) or size < 0:
             die("InvalidArgument", "page_size must be >= 0")
         print(json.dumps({"pets": list(PETS.values())[: size or 10]}))
