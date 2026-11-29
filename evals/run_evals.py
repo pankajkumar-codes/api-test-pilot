@@ -142,6 +142,9 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+UVICORN_START_S = 60.0
+
+
 @contextlib.contextmanager
 def serve(name: str, variant: str):
     """Yields (base_url, extra_env, spec_path_or_None). variant: 'clean' or a flaw name or 'all'."""
@@ -154,7 +157,9 @@ def serve(name: str, variant: str):
                                  "--port", str(port), "--log-level", "warning"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         base = f"http://127.0.0.1:{port}"
         try:
-            for _ in range(100):
+            # a cold start (venv on a WSL /mnt/c drive, first import of fastapi) can take well over 10 s
+            deadline = time.monotonic() + UVICORN_START_S
+            while True:
                 try:
                     spec = OUT / "seeded-openapi.json"
                     spec.parent.mkdir(parents=True, exist_ok=True)
@@ -163,9 +168,9 @@ def serve(name: str, variant: str):
                 except OSError:
                     if proc.poll() is not None:
                         raise RuntimeError("uvicorn exited: " + (proc.stderr.read() or b"").decode()[-500:])
-                    time.sleep(0.1)
-            else:
-                raise RuntimeError("uvicorn did not start")
+                    if time.monotonic() > deadline:
+                        raise RuntimeError(f"uvicorn did not answer within {UVICORN_START_S:.0f} s") from None
+                    time.sleep(0.2)
             yield base, {}, spec
         finally:
             proc.terminate()
