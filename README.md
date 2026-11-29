@@ -41,7 +41,7 @@ do not count, because the same author wrote the flaws and the checks.
 | GraphQL input | Beta | One end-to-end run on real DVGA 2.2.0 (security eval and full run). Before that, a GraphQL mock and a seeded local server written for this project. |
 | Postman and curl input | Experimental | Parsed from fixture files, and run end to end against the real Petstore with a curl file and a Postman collection written for that run (2026-11-28, again 2026-11-29 with the same result: only the exposed user password, HIGH, and the headers, LOW). The first run found two false HIGHs in the skill, both fixed. No collection written by someone else has been run yet. |
 | gRPC | Experimental | Unary calls only, needs the optional `grpcurl`, which CI does not install. Run against a local `grpcio` server written for the tests, and against grpcbin (2026-11-28 and -29). On grpcbin, methods built to return errors still give MEDIUM edge-test failures; the false injection HIGHs from the first run were fixed. gRPC load tests (`ghz`) are planned and not generated yet. |
-| Real Petstore, VAmPI and DVGA evals | Done twice | Runs on 2026-11-27 and 2026-11-29, recorded in [docs/evals.md](docs/evals.md#final-pre-launch-run-2026-11-29). The security-eval counts matched apart from one intermittent VAmPI `/createdb` error. crAPI is planned. |
+| Real Petstore, VAmPI and DVGA evals | Done twice | Runs on 2026-11-27 and 2026-11-29, recorded in [docs/evals.md](docs/evals.md#final-pre-launch-run-2026-11-29). The pass/fail/skip counts of all four security evals matched the first run; fixed VAmPI had one more HIGH, an intermittent 500 from VAmPI's own `/createdb`. crAPI is planned. |
 | GitHub Action, MCP server | Planned | Not started. The MCP server is planned for v0.2 with a gate the agent cannot answer for (see DECISIONS.md, v0.2). |
 
 Status means how much evidence there is, not a promise of support. Last reviewed 2026-11-29 against the runs recorded in [docs/evals.md](docs/evals.md).
@@ -139,8 +139,8 @@ maintainer's machine. On vulnerable VAmPI the security suite found boolean SQL i
 Petstore is a reference sample server and VAmPI and DVGA are built with known flaws, so this is not a detection rate. Counts, what was excluded and what was missed: [docs/evals.md](docs/evals.md#real-targets-swagger-petstore-vampi-and-dvga-2026-11-27).
 
 The final pre-launch run (2026-11-29, main `e69c0bd`, same machine) repeated all of it and added curl, Postman, gRPC on grpcbin, `spec_diff.py`
-on two Petstore releases, the Spring Boot demo and JSONPlaceholder: 840 unit tests passed, the security-eval counts matched the first run (fixed
-VAmPI was off by one because of an intermittent VAmPI `/createdb` error), chaos now ran on Petstore and DVGA, and the false findings fixed after
+on two Petstore releases, the Spring Boot demo and JSONPlaceholder: 840 unit tests passed, the pass/fail/skip counts of all four security evals matched
+the first run (fixed VAmPI had one more HIGH, an intermittent 500 from VAmPI's own `/createdb`), chaos now ran on Petstore and DVGA, and the false findings fixed after
 the first attempt (DVGA fuzz timeouts, gRPC injection HIGHs) were gone. Every block, with what changed and why: [docs/evals.md](docs/evals.md#final-pre-launch-run-2026-11-29).
 
 ### Seeded flaws and tests of the skill itself

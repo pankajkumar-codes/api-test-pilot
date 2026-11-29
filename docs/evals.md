@@ -373,14 +373,16 @@ Everything the skill supports, run again from one run sheet on the maintainer's 
 `grafana/k6` container; grpcurl 1.9.3 in its Docker image), skill at main `e69c0bd`. That commit has the fixes from the first attempt at this
 run (2026-11-28, on `1d419c8`), listed in the CHANGELOG under "Fixes from the final pre-launch run". Same pinned images as on 2026-11-27, plus
 `swaggerapi/petstore3:1.0.0` for the spec diff and `moul/grpcbin@sha256:bd8f2ffd…` for gRPC. One run per block, so read the counts as one
-more data point, not a stable figure. It is still the same author's code, not an independent check, and nothing here is a detection rate.
+more data point, not a stable figure. The last column compares with that 2026-11-28 attempt, which is not recorded here; against the
+2026-11-27 tables above, the four security evals have the same pass/fail/skip counts, the Petstore and DVGA
+full runs now include chaos, and gRPC was not run then. It is still the same author's code, not an independent check, and nothing here is a detection rate.
 
-| Block | Target and input | Tests | Passed | Failed | Skipped | Findings | Same as before? |
+| Block | Target and input | Tests | Passed | Failed | Skipped | Findings | Against the 2026-11-28 attempt (`1d419c8`) |
 |---|---|---|---|---|---|---|---|
 | 1 | Unit tests (`pytest tests`) | 876 | 840 | 0 | 36 | | yes (24 min) |
 | 1 | Mock evals (`run_evals.py --target all`) | 28 flaws | 27 found | 1 missed | | VAmPI mass assignment missed | yes |
 | 2 | Petstore security eval | 336 | 191 | 96 | 49 | HIGH 6, MEDIUM 88, LOW 2 | yes |
-| 3 | VAmPI fixed security eval | 249 | 231 | 11 | 7 | HIGH 2, MEDIUM 8, LOW 1 | one more failure, see below |
+| 3 | VAmPI fixed security eval | 249 | 231 | 11 | 7 | HIGH 2, MEDIUM 8, LOW 1 | one more failure; against 2026-11-27 the same counts, HIGH 2 instead of 1 (the `/createdb` 500), see below |
 | 4 | VAmPI vulnerable security eval | 248 | 228 | 13 | 7 | HIGH 4, MEDIUM 8, LOW 1 | yes |
 | 5 | DVGA security eval | 324 | 285 | 33 | 6 | MEDIUM 32, LOW 1 | yes |
 | 6 | Petstore full run | 375 | 209 | 103 | 63 | HIGH 6, MEDIUM 95, LOW 2 | one more chaos MEDIUM |
@@ -399,7 +401,8 @@ Full runs used `run_all.py --types all,fuzz --k6 load,stress,spike --k6-docker -
 with the results.
 
 **What changed, and why**
-- **VAmPI fixed, one more failure (block 3).** `test_smoke_api_views_main_populate_db` got a 500 from `/createdb`. VAmPI fills its database with
+- **VAmPI fixed, one more HIGH (block 3).** Against 2026-11-27 the counts are the same (231/11/7) and HIGH goes from 1 to 2; against the
+  2026-11-28 attempt and a cloud rerun (232/10/7) it is one more failure. `test_smoke_api_views_main_populate_db` got a 500 from `/createdb`. VAmPI fills its database with
   randomly named books, and two can get the same title: its log shows `sqlite3.IntegrityError: UNIQUE constraint failed: books.book_title`.
   A cloud rerun of the same block hit the same error on a different `/createdb` test (the repeat check, as LOW). It is a real VAmPI bug that
   comes and goes, so expect 232/10/7 or 231/11/7 on this target. The suite runs `/createdb` tests last, so they do not wipe the test users.
@@ -408,7 +411,7 @@ with the results.
   Chaos was otherwise 16 passed and 2 skipped (a probe that already answered 500, and the write endpoints not tried within the budget).
 - **DVGA fuzz, 3 fewer MEDIUM (block 8).** After `systemUpdate` stalls the server, the next operations now wait for it to answer again instead
   of each timing out 3 times. `systemDiagnostics`, `systemDebug` and `systemHealth` no longer get their own MEDIUM. The 5 HIGH are the 2 fuzz
-  findings (SQLite error text from `createUser` and `search`, as on 2026-11-27) and 3 crossed k6 thresholds from the load profile.
+  findings (SQLite error text from `createUser` and `search`, as on 2026-11-27) and 3 crossed k6 thresholds (2 in load, 1 in spike).
 - **gRPC, no false injection HIGH (block 11).** The 7 HIGH on grpcbin's `SpecificError` were gone: that method returns an error even for a
   normal message, so the injection tests now skip. The 13 MEDIUM that remain: server reflection enabled (real); 12 more come from grpcbin's test methods
   doing what they are built for (`SpecificError` and `RandomError` return errors, `NoResponseUnary` returns nothing). The edge tests on those
@@ -421,7 +424,7 @@ with the results.
 
 **k6 on the third-party apps.** Petstore: load, stress and spike failed only the 2 baseline probes per profile (endpoints already answering 500),
 checks 100%; soak 3,682 requests, 0 failed, p95 6.6 ms, steady across the three windows. VAmPI: 0% failed in all three profiles (1,071, 23,571
-and 2,871 requests). DVGA: load 22% failed (10 s timeouts on every read), stress and spike about 50%. DVGA's load result moves between runs
+and 2,871 requests). DVGA: load 22% failed (10 s timeouts on most reads), stress and spike about 50%. DVGA's load result moves between runs
 (0.9% and 1.3% before); it is a single Flask process on SQLite that slows down as fuzzing fills its tables, so read it as "cannot sustain 5 req/s",
 not as a figure.
 
