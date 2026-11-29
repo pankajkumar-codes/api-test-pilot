@@ -117,6 +117,22 @@ def test_a_request_grpcurl_cannot_build_is_skipped_not_blamed_on_the_server(suit
     assert any("nothing reached the server" in m for _, m in results.values())
 
 
+@pytest.mark.parametrize("bug,culprit,severity", [
+    ("downedge", "test_grpc_edge::test_ListPets_edge[pageSize_int32_min]", "[MEDIUM]"),
+    ("downinject", "test_grpc_security::test_injection_ListPets[search[3]]", "[HIGH]"),
+])
+def test_an_input_that_takes_the_server_down_is_reported_not_skipped(suite, tmp_path, bug, culprit, severity):
+    results, proc = run_suite(suite, URL, {**ENV, "FAKE_GRPC_BUGS": bug, "FAKE_GRPC_STATE": str(tmp_path / "down")})
+    assert culprit in failed(results), proc.stdout[-3000:]
+    msg = results[culprit][1]
+    assert severity in msg and "stopped answering after this input" in msg, msg
+
+
+def test_reflection_off_with_real_grpcurl_wording_passes(suite):
+    results, proc = run_suite(suite, URL, ENV)
+    assert results["test_grpc_security::test_reflection_disabled"][0] == "passed", proc.stdout[-2000:]
+
+
 def test_unsigned_fields_get_no_negative_edge_cases(tmp_path):
     p = tmp_path / "u.proto"
     p.write_text('syntax = "proto3"; package u; service S { rpc Get (Req) returns (Req); }\n'

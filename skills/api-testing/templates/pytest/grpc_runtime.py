@@ -251,6 +251,8 @@ def _fill(value: Any, method: Method, victim: bool) -> Any:
 _ERR_CODE_RE = re.compile(r"^\s*Code:\s*(\w+)", re.M)
 _ERR_MSG_RE = re.compile(r"^\s*Message:\s*(.*)$", re.M)
 _DIAL_RE = re.compile(r"Failed to dial target host|connection refused|no such host|context deadline exceeded.*dial|name resolution|tls: ", re.I)
+# grpcurl's own errors that happen before a request is sent: a value the field type cannot hold, a method or type the proto lacks
+_LOCAL_RE = re.compile(r"error getting request data|failed to find (method|symbol|service)|Symbol .* not found", re.I)
 
 
 def _parse(name: str, returncode: int, out: str, err: str, elapsed: float, sent: str, argv: list, timed_out: bool) -> GrpcResult:
@@ -273,8 +275,11 @@ def _parse(name: str, returncode: int, out: str, err: str, elapsed: float, sent:
         return GrpcResult(name, canonical_code(code.group(1)), (msg.group(1) if msg else "").strip(), None, elapsed, sent, argv, stderr=err)
     if _DIAL_RE.search(err) and "Failed to dial" in err:
         return GrpcResult(name, "UNAVAILABLE", err.strip()[:300], None, elapsed, sent, argv, unreachable=True, stderr=err)
-    # grpcurl could not even build the request (a value the field type cannot hold, a missing method): not a server answer
-    return GrpcResult(name, "UNKNOWN", err.strip()[:300], None, elapsed, sent, argv, stderr=err, local=True)
+    if "does not support the reflection API" in err:     # real grpcurl prints this without a Code: line
+        return GrpcResult(name, "UNIMPLEMENTED", err.strip()[:300], None, elapsed, sent, argv, stderr=err)
+    # only errors known to happen before sending count as "nothing reached the server"; anything else is reported as before
+    local = returncode == 2 or bool(_LOCAL_RE.search(err))
+    return GrpcResult(name, "UNKNOWN", err.strip()[:300], None, elapsed, sent, argv, stderr=err, local=local)
 
 
 # --------------------------------------------------------------------------- expectations
@@ -292,9 +297,13 @@ def expect_code(res: GrpcResult, codes: Any, what: str = "") -> None:
 
 def expect_graceful(res: GrpcResult, what: str = "", grpc: Any = None, method: Method | None = None) -> None:
     """Unusual input: any handled outcome (OK or a client error) is fine; a server fault is not."""
-    if (res.timed_out or res.code in SERVER_FAULTS) and grpc is not None and method is not None and _fails_on_valid_call(grpc, method):
-        pytest.skip(f"{what or 'unusual input'}: the method also fails ({res.code}) for its normal message, so this fault says "
-                    "nothing about this input (the positive test reports it)")
+    if (res.timed_out or res.code in SERVER_FAULTS) and grpc is not None and method is not None:
+        baseline = _baseline(grpc, method)
+        if baseline == "down":
+            gfail(res, f"{what or 'unusual input'}: server fault {res.code}, and the server stopped answering after this input", "MEDIUM")
+        if baseline == "fails":
+            pytest.skip(f"{what or 'unusual input'}: the method also fails ({res.code}) for its normal message, so this fault says "
+                        "nothing about this input (the positive test reports it)")
     if res.timed_out:
         gfail(res, f"{what or 'unusual input'}: no answer within the time limit", "MEDIUM")
     if res.code in SERVER_FAULTS:
@@ -320,20 +329,29 @@ def expect_no_leak(res: GrpcResult) -> None:
 _VALID_CALL_FAULT: dict[str, bool] = {}
 
 
-def _fails_on_valid_call(grpc: Any, method: Method) -> bool:
-    """Whether the method's own baseline message already ends in a server fault (asked once per method and run)."""
+def _baseline(grpc: Any, method: Method) -> str:
+    """Send the method's own baseline message once per method and run: "fails" (it faults too), "ok", or "down" (no answer at all).
+
+    "down" is not remembered: it means the input just sent took the server down, and that input's test must report it."""
     if method.full not in _VALID_CALL_FAULT:
-        res = grpc.call(method)
+        try:
+            res = grpc.call(method)
+        except (pytest.skip.Exception, pytest.fail.Exception) as exc:
+            if rt.UNREACHABLE_PREFIX in str(exc):
+                return "down"
+            raise
         _VALID_CALL_FAULT[method.full] = res.code in SERVER_FAULTS or res.timed_out
-    return _VALID_CALL_FAULT[method.full]
+    return "fails" if _VALID_CALL_FAULT[method.full] else "ok"
 
 
 def expect_injection_safe(res: GrpcResult, what: str = "", grpc: Any = None, method: Method | None = None) -> None:
     if res.code in SERVER_FAULTS or res.timed_out:
-        if grpc is not None and method is not None and _fails_on_valid_call(grpc, method):
+        baseline = _baseline(grpc, method) if grpc is not None and method is not None else "ok"
+        if baseline == "fails":
             pytest.skip(f"{what or 'injection string'}: the method also fails ({res.code}) for its normal message, so this fault "
                         "says nothing about injection (the positive test reports it)")
-        gfail(res, f"{what or 'injection string'}: server fault {res.code}", "HIGH", "API8:2023 injection")
+        down = ", and the server stopped answering after this input" if baseline == "down" else ""
+        gfail(res, f"{what or 'injection string'}: server fault {res.code}{down}", "HIGH", "API8:2023 injection")
     expect_no_leak(res)
 
 

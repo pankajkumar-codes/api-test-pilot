@@ -33,10 +33,12 @@ Well-known types (`google.protobuf.*`) are known without their files.
 - **security**: reflection left open, status messages that leak stack traces, paths or database errors, injection strings in every string field.
   When an injection string gets a server fault, the method's own baseline message is sent once; if that fails too, the injection test skips
   (the fault says nothing about injection, and the positive test already reports it). REST does the same with a 5xx.
-  The baseline is asked once per method and run, right after the first faulting string: if that string took the server down, the baseline
-  fails too and the rest of the method's injection tests skip. A skip there means "no verdict", not "clean".
-When grpcurl fails before it sends anything (a value the field type cannot hold, a method the proto does not have), the test skips with
-"nothing reached the server": there is no verdict on the API.
+  The baseline is asked once per method and run, right after the first faulting string. If the server does not answer the baseline at
+  all, the string (or edge value) just sent took it down: that test fails with "the server stopped answering after this input", and the
+  tests after it skip as unreachable. A skip there means "no verdict", not "clean".
+When grpcurl fails before it sends anything (it cannot encode a value into the field type, or the proto has no such method), the test
+skips with "nothing reached the server": there is no verdict on the API. Only those known grpcurl errors skip; any other error without
+a status code is reported as `UNKNOWN`. "server does not support the reflection API" counts as `UNIMPLEMENTED` (reflection is off).
 All status codes are shown as in the gRPC spec (`NOT_FOUND`); reports show the HTTP-shaped equivalent next to them.
 
 ## Not covered
