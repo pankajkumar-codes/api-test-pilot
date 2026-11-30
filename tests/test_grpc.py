@@ -106,8 +106,42 @@ def test_server_faults_and_leaks_are_found_by_the_security_tests(suite, bug):
 def test_a_method_that_fails_for_its_valid_message_gets_no_injection_findings(suite):
     results, proc = run_suite(suite, URL, {**ENV, "FAKE_GRPC_BUGS": "alwaysfail"})
     bad = failed(results)
-    assert bad and not any("test_injection_" in n for n in bad), proc.stdout[-2000:]
+    assert bad and not any("test_injection_" in n or "test_CreatePet_edge" in n for n in bad), proc.stdout[-2000:]
     assert any("says nothing about injection" in m for _, m in results.values())
+    assert any("says nothing about this input" in m for _, m in results.values())
+
+
+def test_a_request_grpcurl_cannot_build_is_skipped_not_blamed_on_the_server(suite):
+    results, proc = run_suite(suite, URL, {**ENV, "FAKE_GRPC_BUGS": "localerr"})
+    assert failed(results) == [], proc.stdout[-2000:]
+    assert any("nothing reached the server" in m for _, m in results.values())
+
+
+@pytest.mark.parametrize("bug,culprit,severity", [
+    ("downedge", "test_grpc_edge::test_ListPets_edge[pageSize_int32_min]", "[MEDIUM]"),
+    ("downinject", "test_grpc_security::test_injection_ListPets[search[3]]", "[HIGH]"),
+])
+def test_an_input_that_takes_the_server_down_is_reported_not_skipped(suite, tmp_path, bug, culprit, severity):
+    results, proc = run_suite(suite, URL, {**ENV, "FAKE_GRPC_BUGS": bug, "FAKE_GRPC_STATE": str(tmp_path / "down")})
+    assert culprit in failed(results), proc.stdout[-3000:]
+    msg = results[culprit][1]
+    assert severity in msg and "stopped answering after this input" in msg, msg
+
+
+def test_reflection_off_with_real_grpcurl_wording_passes(suite):
+    results, proc = run_suite(suite, URL, ENV)
+    assert results["test_grpc_security::test_reflection_disabled"][0] == "passed", proc.stdout[-2000:]
+
+
+def test_unsigned_fields_get_no_negative_edge_cases(tmp_path):
+    p = tmp_path / "u.proto"
+    p.write_text('syntax = "proto3"; package u; service S { rpc Get (Req) returns (Req); }\n'
+                 "message Req { uint32 count = 1; fixed64 big = 2; int32 delta = 3; }")
+    out = tmp_path / "suite"
+    gen_pytest.generate(parse_proto.build(str(p)), out, ["edge"])
+    text = (out / "test_grpc_edge.py").read_text()
+    assert "count_uint32_max" in text and "big_uint64_max" in text and "delta_negative" in text
+    assert "count_negative" not in text and "count_int32_min" not in text and "big_int64_min" not in text
 
 
 def test_a_failure_never_prints_the_token(suite):

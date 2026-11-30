@@ -4,7 +4,10 @@
 It understands the arguments the generated suites pass (-plaintext, -H, -d @, -proto, -import-path, -max-time, -format, host and method)
 and answers the way grpcurl does: JSON on stdout with exit 0, or `ERROR:` with Code and Message on stderr with exit 64.
 Seeded flaws come from FAKE_GRPC_BUGS (comma separated): noauth, crash, leak, acceptsbad, reflection, badshape, slow,
-alwaysfail (CreatePet fails with Internal even for a valid message).
+alwaysfail (CreatePet fails with Internal even for a valid message), localerr (a negative ListPets page size fails inside grpcurl,
+before anything is sent, the way real grpcurl fails to encode -1 into an unsigned field), downedge / downinject (ListPets with the
+smallest int32 page size / with the search string `$(id)` takes the server down, and every later call fails to dial; needs
+FAKE_GRPC_STATE, a file path that marks the server as down).
 """
 import json
 import os
@@ -42,14 +45,16 @@ def main(argv: list[str]) -> None:
     if len(positional) < 2:
         die("Unknown", "usage")
     target, method = positional[0], positional[1]
-    if target.endswith(":1") or target.endswith(":9"):      # nothing listens here
+    state = os.environ.get("FAKE_GRPC_STATE", "")
+    if target.endswith(":1") or target.endswith(":9") or (state and os.path.exists(state)):      # nothing listens here
         sys.stderr.write("Failed to dial target host \"%s\": connection refused\n" % target)
         sys.exit(1)
     if method == "list":
         if "reflection" in BUGS:
             print("shop.v1.PetService")
             return
-        die("Unimplemented", "server does not support the reflection API")
+        sys.stderr.write("Failed to list services: server does not support the reflection API\n")     # real wording, no Code: line
+        sys.exit(1)
     raw = sys.stdin.read()
     try:
         msg = json.loads(raw) if raw.strip() else {}
@@ -83,6 +88,13 @@ def main(argv: list[str]) -> None:
         print(json.dumps(out))
     elif name == "ListPets":
         size = msg.get("pageSize", msg.get("page_size", 0))
+        if state and (("downedge" in BUGS and size == -2147483648) or ("downinject" in BUGS and msg.get("search") == "$(id)")):
+            open(state, "w").close()
+            sys.stderr.write("ERROR:\n  Code: Unavailable\n  Message: error reading from server: EOF\n")
+            sys.exit(64)
+        if "localerr" in BUGS and isinstance(size, int) and size < 0:
+            sys.stderr.write(f'Error invoking method "{method}": error getting request data: strconv.ParseUint: parsing "{size}": invalid syntax\n')
+            sys.exit(1)
         if not isinstance(size, int) or size < 0:
             die("InvalidArgument", "page_size must be >= 0")
         print(json.dumps({"pets": list(PETS.values())[: size or 10]}))

@@ -27,6 +27,12 @@ Changes merged after the 0.1.0 tag go here.
     good costs one wait, not one per endpoint. REST and GraphQL fuzzing share this.
   - gRPC: a method that fails for its own valid message (grpcbin's `SpecificError`) gave a false HIGH injection finding for every string.
     The injection test now sends the baseline message once and skips when that fails too, as REST does.
+  - gRPC, from the 2026-11-29 rerun on grpcbin: the edge tests gave MEDIUM failures on methods built to return errors and now do the same
+    baseline check. `code_negative` sent -1 to an unsigned field, which grpcurl cannot encode; its local error was reported as a server
+    fault. Unsigned fields now get zero and their maximum instead, and the grpcurl errors known to happen before sending (it cannot
+    encode the value, or the method is not in the proto) skip the test as "nothing reached the server". Other errors without a status
+    code are still reported. If an edge value or injection string takes the server down, that test now fails with "the server stopped
+    answering after this input" instead of skipping when the baseline call cannot connect (the injection check had the same gap).
   - `run_all.py` turns `--out`, the spec and `--dependency-config` into full paths before the first step, and starts every step in the
     folder it was started in, by name. On a WSL `/mnt/c` checkout the working folder
     went stale during the 4-minute k6 load run, and k6 stress, k6 spike and the report then failed with `FileNotFoundError` from `os.getcwd()`.
