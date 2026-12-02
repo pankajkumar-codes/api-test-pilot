@@ -302,7 +302,7 @@ The earlier fuzz finding (`page=2147483647` returned 500) was fixed in the demo,
 **Public sandbox APIs**, read-only (`APITEST_READ_ONLY=yes`, 0.3 s between requests, no credentials, no resilience tests): JSONPlaceholder 378 tests (24 pass, 2 fail, 352 skip), ReqRes 192 (21, 11, 160),
 HTTPBin 413 (139, 8, 266), Webhook.site 55 (2, 0, 53); total 1038 (186 pass, 21 fail, 831 skip). The failures are CORS reflecting any origin with credentials (JSONPlaceholder, HTTPBin), missing HSTS and
 `X-Powered-By` headers, ReqRes accepting invalid `page` and `per_page` values, and HTTPBin's `/cookies/set` and `/cookies/delete` answering 302 where the hand-written spec says 200. No finding was checked
-against the providers beyond what the report shows. Reports and specs: `examples/public-sandbox/`. These runs show nothing about writes (skipped by design), load or real-API detection rates.
+against the providers beyond what the report shows. Specs and links to the reports: `examples/public-sandbox/README.md`. These runs show nothing about writes (skipped by design), load or real-API detection rates.
 
 ## Real targets: Swagger Petstore, VAmPI and DVGA (2026-11-27)
 

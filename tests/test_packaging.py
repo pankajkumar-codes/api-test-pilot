@@ -246,10 +246,10 @@ def test_docs_name_every_release_and_safety_item():
     assert (ROOT / "docs/LISTING.md").is_file() and (ROOT / "examples/sample-report.html").is_file()
 
 
-def test_release_docs_do_not_claim_a_release_happened():
+def test_changelog_heads_with_the_first_release():
     text = (ROOT / "CHANGELOG.md").read_text()
-    assert "[0.1.0] - 2026-11-19 (preview)" in text
-    assert "Nothing has been tagged" in text
+    assert "## [0.1.0] - 2026-12-02 (preview)" in text
+    assert text.index("## [Unreleased]") < text.index("## [0.1.0]")
 
 
 def test_license_is_mit_and_names_a_holder():
