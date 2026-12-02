@@ -1,6 +1,6 @@
 # Release checklist
 
-Version **0.1.0**. Nothing below has been done yet: the steps marked **(outward-facing)** publish something and need the
+Version **0.1.0** (preview), tag date 2026-12-02. The steps marked **(outward-facing)** publish something and need the
 maintainer's explicit go-ahead each time. Run the "Before tagging" block as often as you like; it changes nothing outside this checkout.
 
 ## Before tagging (safe, local)
@@ -15,10 +15,10 @@ maintainer's explicit go-ahead each time. Run the "Before tagging" block as ofte
       and run the README example (intake, generate, run, report) against `examples/demo_server.py`.
 - [ ] Scan for secrets: `git grep -nEi "(api[_-]?key|secret|token|password)\s*[:=]\s*['\"][^'\"]{8,}"` shows only test fixtures; run
       the GitHub secret scan on the branch.
-- [ ] CHANGELOG: the heading reads `## [0.1.0] - 2026-11-19 (preview)`; change the date if you tag on another day (and the string in `tests/test_packaging.py`); "Known gaps" still accurate. Tag and release it as a **preview** (GitHub: tick "Set as a pre-release").
+- [ ] CHANGELOG: the heading reads `## [0.1.0] - 2026-12-02 (preview)`; change the date if you tag on another day (and the string in `tests/test_packaging.py`); "Known gaps" still accurate. Tag and release it as a **preview** (GitHub: tick "Set as a pre-release").
 - [ ] PLAN.md Phase 6 boxes ticked for what is actually done; DECISIONS.md updated.
-- [x] Real Petstore, VAmPI and DVGA evals run once (2026-11-27, `c120e7e`) and recorded in `docs/evals.md`. The mock sections keep
-      the label "mock-based, real target not run". Still open: rerun chaos on Petstore and DVGA after PR #124; crAPI.
+- [x] Real Petstore, VAmPI and DVGA evals run twice (2026-11-27 on `c120e7e`, 2026-11-29 on `e69c0bd`, chaos on all three in the second) and recorded
+      in `docs/evals.md`. The mock sections keep the label "mock-based, real target not run". Still open: crAPI.
 
 ## Tag and release (outward-facing, maintainer only)
 - [ ] Repository is public and its visibility, description and topics are set (suggested topics: `agent-skills`, `claude-code`,
@@ -54,7 +54,8 @@ Read from Anthropic's pages. Rules change; re-read them on the day you submit.
 - No privacy-policy or support URL is listed among the plugin checks I read (the connector form is different). The README section "Privacy and support" is there in case a form asks.
 - Review time: **not fixed**; Anthropic's status page says so and gives no number. Statuses: Draft, Scanning, Needs changes, In review, Approved, Published (installable only then). Contact: the portal's Get help, or `directory@anthropic.com` (replies can be slow). Limit: 10 submissions per organization per 24 hours.
 - This repository on 2026-11-24 (171 tracked files with `git ls-files | wc -l`): a valid manifest, README, MIT licence and icon. Two sample report files
-  (`examples/sample-report.html`, `examples/spring-boot-demo/report.html`) are over 256 KiB, so expect a reviewer hold on them. Installs copy the whole plugin folder (see "Plugin size" below).
+  (`examples/sample-report.html`, `examples/spring-boot-demo/report.html`) were over 256 KiB. For 0.1.0 the Spring Boot and public-sandbox reports were
+  removed (linked at commit `1135aed` instead); `examples/sample-report.html` (about 277 KiB) stays, so a reviewer hold on that one file is still possible. Installs copy the whole plugin folder (see "Plugin size" below).
 - Policy risk to answer: the policy says software must not "evade or enable users to circumvent" Claude's safety guardrails. This is a security-testing tool that sends attack-shaped requests only to targets the user confirms; keep the safety gate wording plain and conservative in the listing.
 
 **Claude app skill upload** (Settings, Capabilities, Skills): personal use, no review. Not yet installed cold on claude.ai; the zip was unpacked and run from a clean directory instead.
@@ -77,4 +78,4 @@ Read from Anthropic's pages. Rules change; re-read them on the day you submit.
   the target API the user names; it collects no telemetry. The GitHub Issues link serves as the support URL.
 - **Copyright holder.** LICENSE names Pankaj Kumar (changed from the GitHub handle on 2026-11-23).
 - **Plugin size.** The plugin source is the whole repository (`source: "./"`), so an install also copies `tests/`, `evals/` and
-  `docs/`. If that matters, move the plugin into a subfolder and point `source` at it.
+  `docs/`. The large sample reports were taken out for 0.1.0 (about 1 MB less). For a real trim, move the plugin into a subfolder and point `source` at it.

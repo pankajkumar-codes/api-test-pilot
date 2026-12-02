@@ -1,11 +1,41 @@
 # Changelog
 
 All notable changes are recorded here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
-versions follow [Semantic Versioning](https://semver.org/). Nothing has been tagged or released yet; 0.1.0 is meant to be tagged as a preview.
+versions follow [Semantic Versioning](https://semver.org/). 0.1.0 is the first tagged release, published as a preview; development before it was never tagged.
 
 ## [Unreleased]
 
 Changes merged after the 0.1.0 tag go here.
+
+## [0.1.0] - 2026-12-02 (preview)
+
+First release, published as a **preview**. It has one maintainer and no outside users yet. Each feature carries a stability level (Stable,
+Beta, Experimental) with the evidence rules in the README; Beta and Experimental features can change between 0.x releases.
+
+What it is: an Agent Skill that generates pytest suites and k6 scripts from an OpenAPI spec, GraphQL schema, Postman collection, curl examples
+or a `.proto` file, runs them, and writes a self-contained HTML report with a repro command per finding. Load, stress, spike, soak, chaos and
+fuzz runs go through an advisory safety gate (a confirmation you give by environment variables; it is a consent prompt, not an enforcement
+mechanism, see SECURITY.md).
+
+What the evidence is: CI on Python 3.11 to 3.13; seeded-flaw evals on local mocks written by the same author (27 of 28 found, which shows the
+checks work on those flaws and nothing about real APIs); the maintainer's own Spring Boot demo; four public sandbox APIs read-only; and two runs
+each (2026-11-27 and 2026-11-29) against the real Swagger Petstore, VAmPI and DVGA in local Docker containers, recorded in `docs/evals.md`.
+On vulnerable VAmPI the security suite found SQL injection, BOLA, another user's password change and a debug endpoint leaking passwords, and
+missed mass assignment. These are demo apps, so no detection rate is claimed, and the skill is not "production-tested". crAPI has not been run.
+
+Stable: OpenAPI to pytest (smoke, positive, negative, edge, data-validation, contract, integration) and the HTML report. Beta: security checks,
+resilience, k6 load tests, REST and GraphQL fuzzing, chaos experiments, GraphQL input and `spec_diff.py`. Experimental: Postman and curl input
+and gRPC (unary only, needs `grpcurl`; `ghz` load tests are not built). The AWS-emulator example apps in `examples/aws-local/` are local
+stand-ins that were not run against the emulator.
+
+### Changed (release preparation, 2026-12-02)
+- The `[Unreleased]` sections are folded into this release, dated with the tag day (was 2026-11-19).
+- README "What has and has not been validated" now names the current unit-test count and the commit it was measured on, and lists the real
+  Petstore, VAmPI and DVGA runs; `docs/LISTING.md` says those apps ran twice, not once.
+- The plugin no longer ships the large sample reports: the four public-sandbox HTML reports and the Spring Boot demo report are removed from
+  `examples/` and linked at the commit that had them. `examples/sample-report.html` stays as the one bundled sample.
+- README: a short "Testing an API that needs a token, or a production API" section that gathers the credential, production read-only
+  and token-refresh steps in one place.
 
 ### Added
 - Docs: the final pre-launch run (2026-11-29, main `e69c0bd`) in `docs/evals.md`, covering every block of the run sheet (unit tests, mock evals,
@@ -127,16 +157,6 @@ Changes merged after the 0.1.0 tag go here.
 - v0.2: an MCP server over the same scripts. Every gated run needs both a target allowlist the user writes and an MCP elicitation answer, with no
   fallback; the server sets the scripts' gate variables itself, and plans and generates only by default. It needs a security review before
   release and does not add protection in clients that also give the agent a shell (DECISIONS.md, v0.2). Nothing is built yet.
-
-## [0.1.0] - 2026-11-19 (preview)
-
-First version, published as a **preview**. It is built in phases (see PLAN.md) and has one maintainer and no outside users yet.
-
-What the preview is: an Agent Skill that generates pytest suites and k6 scripts from an OpenAPI spec, GraphQL schema, Postman collection or curl examples, runs them, and writes a report with a repro command per finding. Load, stress, spike, soak, chaos and fuzz runs go through an advisory safety gate (a confirmation you give by environment variables; it is a consent prompt, not an enforcement mechanism, see SECURITY.md).
-
-What the evidence is: the tests and evals run against local mock servers and a local Spring Boot service, on Python 3.11 to 3.13. The skill was also run on four public sandbox APIs (JSONPlaceholder, ReqRes, HTTPBin and Webhook.site); those runs produced false positives from the APIs' own quirks, which were fixed afterwards, and a few findings that look real (for example missing HSTS and CORS that reflects any origin with credentials). They show how the skill behaves on someone else's API, not a detection rate. 27 of 28 seeded flaws are found, but the seeded flaws and the mocks were written by the same author, so that number shows the checks work on those flaws and nothing about real APIs. Real Swagger Petstore, VAmPI, DVGA and crAPI runs have not been done. No detection rate on a real third-party API is claimed, and the skill is not "production-tested".
-
-Experimental: gRPC (needs `grpcurl`; `ghz` load tests are not built), GraphQL, Postman and curl input, GraphQL fuzzing and `spec_diff.py`. Beta: security checks, resilience, k6 load tests, REST fuzzing and chaos experiments. The README says what each level needs. The AWS-emulator example apps in `examples/aws-local/` are local stand-ins that were not run against the emulator.
 
 ### Changed (file-by-file review, 2026-11-24)
 - Docs brought in line with the code: SKILL.md's description names spike, fuzzing and gRPC unary, and fuzzing is no longer called REST-only;
@@ -487,9 +507,11 @@ Experimental: gRPC (needs `grpcurl`; `ghz` load tests are not built), GraphQL, P
 - Runs where more than half of the tests skip print a warning in pytest and add one to the report.
 
 ### Known gaps
-- Real Petstore, VAmPI and DVGA runs were not possible from the build sandbox; those evals ran against labelled mocks.
-- VAmPI mass assignment is not detected (documented in `docs/evals.md`).
-- GraphQL fuzzing, mass-assignment read-back and uniquified create bodies are deferred to a later version.
+- crAPI has not been run. Real Petstore, VAmPI and DVGA ran twice each on the maintainer's machine; the mock evals stay labelled as mocks.
+- VAmPI mass assignment is not detected, on the mock or the real app (documented in `docs/evals.md`). Mass-assignment read-back does not cover
+  creates whose read endpoint sits under another path, or nested resources.
+- gRPC load tests (`ghz`) and gRPC streaming are not built; the gRPC edge-test fix in this release is covered by unit tests and was not rerun on grpcbin.
+- k6 capacity ceilings have not been measured.
 
 [Unreleased]: https://github.com/pankajkumar-codes/api-test-pilot/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/pankajkumar-codes/api-test-pilot/releases/tag/v0.1.0

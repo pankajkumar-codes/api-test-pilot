@@ -1,14 +1,14 @@
 # Public sandbox runs (read-only)
 
-Reports from a read-only run of the skill against four public sandbox APIs on 2026-11-14. The specs used are in `specs/`; three of the four were written by hand
+Results of a read-only run of the skill against four public sandbox APIs on 2026-11-14. The specs used are in `specs/`. The HTML reports are not bundled with the plugin; the links below open them at the commit that last had them (download and open in a browser); three of the four were written by hand
 from the providers' documentation, so a "spec mismatch" finding can be the spec's fault as much as the API's.
 
 | API | Report | Tests | Pass | Fail | Skip |
 |---|---|---|---|---|---|
-| JSONPlaceholder | [jsonplaceholder.html](jsonplaceholder.html) | 378 | 24 | 2 | 352 |
-| ReqRes | [reqres.html](reqres.html) | 192 | 21 | 11 | 160 |
-| HTTPBin | [httpbin.html](httpbin.html) | 413 | 139 | 8 | 266 |
-| Webhook.site | [webhook-site.html](webhook-site.html) | 55 | 2 | 0 | 53 |
+| JSONPlaceholder | [jsonplaceholder.html](https://github.com/pankajkumar-codes/api-test-pilot/blob/1135aedd415f021fd7f92ce93d66fd309e4e6981/examples/public-sandbox/jsonplaceholder.html) | 378 | 24 | 2 | 352 |
+| ReqRes | [reqres.html](https://github.com/pankajkumar-codes/api-test-pilot/blob/1135aedd415f021fd7f92ce93d66fd309e4e6981/examples/public-sandbox/reqres.html) | 192 | 21 | 11 | 160 |
+| HTTPBin | [httpbin.html](https://github.com/pankajkumar-codes/api-test-pilot/blob/1135aedd415f021fd7f92ce93d66fd309e4e6981/examples/public-sandbox/httpbin.html) | 413 | 139 | 8 | 266 |
+| Webhook.site | [webhook-site.html](https://github.com/pankajkumar-codes/api-test-pilot/blob/1135aedd415f021fd7f92ce93d66fd309e4e6981/examples/public-sandbox/webhook-site.html) | 55 | 2 | 0 | 53 |
 | **Total** | | **1038** | **186** | **21** | **831** |
 
 Rerun (read-only, polite to the host; replace the spec, the URL and the output folder for each API):

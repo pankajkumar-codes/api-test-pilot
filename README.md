@@ -62,8 +62,8 @@ Scope: gRPC streaming is not covered. **Not part of this skill at all:** UI acce
 (they are not API testing; accessibility could become a separate skill) and a hosted service (the skill runs in your environment).
 Full list of test types: [TAXONOMY.md](TAXONOMY.md).
 
-> **Version 0.1.0 is the first version.** The code is public and tested, but no release tag has been cut and it is not yet listed in any
-> skill marketplace; that is the remaining release work, see [docs/RELEASE.md](docs/RELEASE.md). The detection numbers
+> **Version 0.1.0 is the first release, published as a preview.** It has one maintainer and no outside users yet, and it is not yet listed in
+> any skill marketplace (see [docs/RELEASE.md](docs/RELEASE.md)). Beta and Experimental features can change between 0.x releases. The detection numbers
 > for seeded flaws (27 of 28) come from mock stand-ins written by the same author and show that the checks work on those flaws and nothing more.
 > Real Petstore, VAmPI and DVGA were run on 2026-11-27 and again on 2026-11-29 (below); crAPI has not been run. Read [docs/evals.md](docs/evals.md) before you trust any number.
 
@@ -72,16 +72,17 @@ Full list of test types: [TAXONOMY.md](TAXONOMY.md).
 The skill has been run end to end on a real service and on public sandboxes, and the numbers below are from those runs. What each run
 did and did not cover is stated next to it. Detection numbers against *seeded* flaws are in [docs/evals.md](docs/evals.md).
 
-**Open the report:** [spring-boot-demo, real run (HTML)](examples/spring-boot-demo/report.html) ·
+**Open the report:** [spring-boot-demo, real run (HTML)](https://github.com/pankajkumar-codes/api-test-pilot/blob/1135aedd415f021fd7f92ce93d66fd309e4e6981/examples/spring-boot-demo/report.html) ·
 [deliberately flawed demo API, 9 findings (HTML)](examples/sample-report.html) ·
 [four public sandbox APIs](examples/public-sandbox/README.md). GitHub shows HTML files as source, so download the file and open it in a browser.
+Only the flawed-demo report ships with the plugin; the others are kept out of the install to keep it small and are linked at the commit that last had them.
 Each report is one self-contained file (no external scripts, styles or fonts) and was checked to open with no network connection.
 
 ### A real Spring Boot service (local, throwaway database)
 
 Target: a Spring Boot 4 REST demo built from source and run on `localhost:8080` against a throwaway PostgreSQL 16. The spec was
 written by hand from the controller (7 endpoints, [openapi.json](examples/spring-boot-demo/openapi.json)). Nothing outside the sandbox was touched. This is the latest run, with the fuzz bug in the demo fixed
-before it and before the `dep-slow` fix described below; one report covers all of it: [report.html](examples/spring-boot-demo/report.html).
+before it and before the `dep-slow` fix described below; one report covers all of it: [report.html](https://github.com/pankajkumar-codes/api-test-pilot/blob/1135aedd415f021fd7f92ce93d66fd309e4e6981/examples/spring-boot-demo/report.html).
 
 | Run | Tests | Pass | Fail | Skip | Outcome |
 |---|---|---|---|---|---|
@@ -115,7 +116,7 @@ What was not done on this target, so you can judge the numbers:
 ### Four public sandbox APIs (read-only)
 
 Rerun on 2026-11-14 with the current version: JSONPlaceholder, ReqRes, HTTPBin and Webhook.site, with `APITEST_READ_ONLY=yes` (only GET, HEAD and OPTIONS),
-a 0.3 s pause between requests, no credentials, and no load, fuzz, stress, spike, soak, chaos or resilience tests. Reports and specs: [examples/public-sandbox](examples/public-sandbox/README.md).
+a 0.3 s pause between requests, no credentials, and no load, fuzz, stress, spike, soak, chaos or resilience tests. Specs and links to the reports: [examples/public-sandbox](examples/public-sandbox/README.md).
 
 | API | Tests | Pass | Fail | Skip | Findings |
 |---|---|---|---|---|---|
@@ -184,6 +185,18 @@ What the gate does:
 You are responsible for what you point this tool at. Only test systems you own or have written permission to test; see
 [SECURITY.md](SECURITY.md#legal-and-misuse).
 
+### Testing an API that needs a token, or a production API
+
+1. Run `intake.py` and then `gen_pytest.py` on the spec. The generator prints the credential variables the spec needs, for example
+   `APITEST_BEARERAUTH_TOKEN`. Export them in your shell; do not paste a token into the chat or a file.
+2. For production, export `APITEST_TARGET_ENV=production`. Only GET, HEAD and OPTIONS calls are sent; writes and active security probes are
+   skipped. Load, stress, spike, soak, chaos and fuzz are refused, so run those against staging with `APITEST_TARGET_ENV=staging` and
+   `APITEST_AUTHORIZED=yes`.
+3. If the token expires during a long run, set `APITEST_TOKEN_CMD` to a command that prints a fresh one (see the environment variables below).
+4. Use a read-only, least-privilege token where you can, and read the report before you share it: redaction is pattern-based.
+
+The production read-only mode is covered by the unit tests; every recorded run so far was against local or demo targets, not a production API.
+
 ## Requirements
 
 Only Python, `pytest` and `requests` are needed for everything except the features marked below. A tool you do not use is never
@@ -224,7 +237,7 @@ Pick one. Every route ends with the same folder: `api-testing/` containing `SKIL
 ```
 The first line registers the marketplace, the second installs the plugin (the part after `@` is the marketplace name).
 From a shell the same steps are `claude plugin marketplace add pankajkumar-codes/api-test-pilot` and
-`claude plugin install api-test-pilot@api-test-pilot`. They work from any machine once the repository at that address is public. The install was checked from a local checkout (`claude plugin marketplace add ./`) on a clean profile; check the GitHub address again after the move to the new repository.
+`claude plugin install api-test-pilot@api-test-pilot`. They work from any machine once the repository at that address is public. The install was checked from a local checkout (`claude plugin marketplace add ./`) on a clean profile.
 The skill then loads automatically when you ask to test an API; to call it by name, use `/api-test-pilot:api-testing`.
 
 **2. Claude Code, as plain files** (works for any checkout, no plugin system needed):
@@ -474,12 +487,13 @@ $ echo $?
 
 ## What has and has not been validated
 
-- Unit, generator, hostile-spec, safety-gate and reporting tests: `python -m pytest tests` (823 pass and 36 skip on 2026-11-27, main at b82f8c2, Python 3.13, with `requirements-dev.txt` and `evals/requirements.txt` installed and without k6 and strawberry-graphql; with only `requirements-dev.txt` the FastAPI eval test also skips; about seven
-  and a half minutes on 4 cores; with k6 on the path the generated k6 scripts are executed too and it takes several minutes longer).
+- Unit, generator, hostile-spec, safety-gate and reporting tests: `python -m pytest tests` (845 pass and 36 skip on 2026-12-02, main at 1135aed, Python 3.13, with `requirements-dev.txt` and `evals/requirements.txt` installed and without k6 and strawberry-graphql; with only `requirements-dev.txt` the FastAPI eval test also skips; about eight
+  minutes on 4 cores; with k6 on the path the generated k6 scripts are executed too and it takes several minutes longer).
   Run on Python 3.11, 3.12 and 3.13 (the CI workflow runs the same three).
 - Detection of seeded flaws: 27 of 28 found; the gap (VAmPI mass assignment) is documented. Targets that could not be reached
   from the build sandbox ran as labelled mocks; see [docs/evals.md](docs/evals.md).
-- Real runs: one local Spring Boot service (all test types, k6 and chaos) and four public sandbox APIs read-only, as described under Results. No real-API detection rates are claimed, and nothing here is "production-tested".
+- Real runs: the maintainer's Spring Boot demo (all test types, k6 and chaos), four public sandbox APIs read-only, and the real Petstore, VAmPI and DVGA
+  (next line), as described under Results. No real-API detection rates are claimed, and nothing here is "production-tested".
 - Real Petstore, VAmPI and DVGA: two runs each (2026-11-27 on `c120e7e`, 2026-11-29 on `e69c0bd`, with chaos on all three in the second), see Results.
   The second run also covered curl, Postman, gRPC (grpcbin), `spec_diff.py`, the Spring Boot demo and JSONPlaceholder, and 840 unit tests passed on Python 3.14.4 (WSL). **Not yet done:** crAPI.
 - **Not yet done, and not claimed:**
@@ -494,7 +508,7 @@ $ echo $?
   results and reports stay on your machine. Credentials are read from environment variables and redacted from reports, which is
   pattern-based, so read a report before you share it. Your agent (for example Claude) processes whatever you paste or let it read under
   that product's own privacy terms, not this project's.
-- **Support.** Open an issue at <https://github.com/pankajkumar-codes/api-test-pilot/issues>. This is a single-maintainer preview with
+- **Support.** Open an issue at <https://github.com/pankajkumar-codes/api-test-pilot/issues>. This is a single-maintainer project with
   no service level; expect answers when the maintainer has time. Report a security problem privately, see [SECURITY.md](SECURITY.md).
 - **Warranty.** MIT licence, provided as is. Only test APIs you own or are authorized to test; see the safety gate above and [SECURITY.md](SECURITY.md).
 
