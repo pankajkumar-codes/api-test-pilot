@@ -291,7 +291,7 @@ Not verified: HTTPS upstreams (the proxy code supports them; no run), IPv6, chun
 ## Final spring-boot-demo run and public sandbox rerun (2026-11-14)
 **spring-boot-demo** (`b443602`, after two fixes in the demo), throwaway PostgreSQL 16, skill at `e49353d`: 189 tests in one report, 188 passed, 1 failed, 0 skipped
 (functional 166 of 166 including 2 rate-limit tests, fuzz 7 of 7, chaos 15 of 16). The one failure is the chaos `dep-slow` finding (MEDIUM): with PostgreSQL frozen, requests fail after about 5.0 s
-(limit 5.0 s), same as the earlier run; the demo was not changed before this run. k6 load, stress, spike and a full 30-minute soak on the GET endpoints: 0 failed requests, p95 2.8 to 4.7 ms. The report is `examples/spring-boot-demo/report.html`.
+(limit 5.0 s), same as the earlier run; the demo was not changed before this run. k6 load, stress, spike and a full 30-minute soak on the GET endpoints: 0 failed requests, p95 2.8 to 4.7 ms. The report is [`examples/spring-boot-demo/report.html` at `1135aed`](https://github.com/pankajkumar-codes/api-test-pilot/blob/1135aedd415f021fd7f92ce93d66fd309e4e6981/examples/spring-boot-demo/report.html).
 The earlier fuzz finding (`page=2147483647` returned 500) was fixed in the demo, and fuzz passes 7 of 7.
 
 **Follow-up, dep-slow fix (2026-11-14):** the demo now sets JDBC connect, login and socket timeouts (2 s) and maps the resulting dead-connection errors to its existing 503 + `Retry-After`

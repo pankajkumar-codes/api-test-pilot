@@ -187,8 +187,8 @@ You are responsible for what you point this tool at. Only test systems you own o
 
 ### Testing an API that needs a token, or a production API
 
-1. Run `intake.py` on the spec. It prints the credential variables the spec needs, for example `APITEST_BEARERAUTH_TOKEN`. Export them
-   in your shell; do not paste a token into the chat or a file.
+1. Run `intake.py` and then `gen_pytest.py` on the spec. The generator prints the credential variables the spec needs, for example
+   `APITEST_BEARERAUTH_TOKEN`. Export them in your shell; do not paste a token into the chat or a file.
 2. For production, export `APITEST_TARGET_ENV=production`. Only GET, HEAD and OPTIONS calls are sent; writes and active security probes are
    skipped. Load, stress, spike, soak, chaos and fuzz are refused, so run those against staging with `APITEST_TARGET_ENV=staging` and
    `APITEST_AUTHORIZED=yes`.
