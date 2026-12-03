@@ -7,7 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/). 0.1.0 is the first t
 
 Changes merged after the 0.1.0 tag go here.
 
-## [0.1.0] - 2026-12-02 (preview)
+## [0.1.0] - 2026-12-04 (preview)
 
 First release, published as a **preview**. It has one maintainer and no outside users yet. Each feature carries a stability level (Stable,
 Beta, Experimental) with the evidence rules in the README; Beta and Experimental features can change between 0.x releases.
