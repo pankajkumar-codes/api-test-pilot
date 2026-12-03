@@ -248,7 +248,7 @@ def test_docs_name_every_release_and_safety_item():
 
 def test_changelog_heads_with_the_first_release():
     text = (ROOT / "CHANGELOG.md").read_text()
-    assert "## [0.1.0] - 2026-12-02 (preview)" in text
+    assert "## [0.1.0] - 2026-12-04 (preview)" in text
     assert text.index("## [Unreleased]") < text.index("## [0.1.0]")
 
 

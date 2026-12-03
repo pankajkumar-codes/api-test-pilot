@@ -1,6 +1,6 @@
 # Release checklist
 
-Version **0.1.0** (preview), tag date 2026-12-02. The steps marked **(outward-facing)** publish something and need the
+Version **0.1.0** (preview), tag date 2026-12-04. The steps marked **(outward-facing)** publish something and need the
 maintainer's explicit go-ahead each time. Run the "Before tagging" block as often as you like; it changes nothing outside this checkout.
 
 ## Before tagging (safe, local)
@@ -15,7 +15,7 @@ maintainer's explicit go-ahead each time. Run the "Before tagging" block as ofte
       and run the README example (intake, generate, run, report) against `examples/demo_server.py`.
 - [ ] Scan for secrets: `git grep -nEi "(api[_-]?key|secret|token|password)\s*[:=]\s*['\"][^'\"]{8,}"` shows only test fixtures; run
       the GitHub secret scan on the branch.
-- [ ] CHANGELOG: the heading reads `## [0.1.0] - 2026-12-02 (preview)`; change the date if you tag on another day (and the string in `tests/test_packaging.py`); "Known gaps" still accurate. Tag and release it as a **preview** (GitHub: tick "Set as a pre-release").
+- [ ] CHANGELOG: the heading reads `## [0.1.0] - 2026-12-04 (preview)`; change the date if you tag on another day (and the string in `tests/test_packaging.py`); "Known gaps" still accurate. Tag and release it as a **preview** (GitHub: tick "Set as a pre-release").
 - [ ] PLAN.md Phase 6 boxes ticked for what is actually done; DECISIONS.md updated.
 - [x] Real Petstore, VAmPI and DVGA evals run twice (2026-11-27 on `c120e7e`, 2026-11-29 on `e69c0bd`, chaos on all three in the second) and recorded
       in `docs/evals.md`. The mock sections keep the label "mock-based, real target not run". Still open: crAPI.
