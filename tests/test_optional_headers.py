@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -66,7 +67,7 @@ def test_sending_the_optional_headers_makes_the_create_pass(env):
     SEEN.clear()
     res, _ = run_suite(suite, url, {"APITEST_SEND_OPTIONAL_HEADERS": "Idempotency-Key, If-Match"})
     assert next(v for k, v in res.items() if "valid_request" in k)[0] == "passed"
-    assert SEEN and all(k.startswith("apitest-") for k in SEEN)
+    assert SEEN and all(str(uuid.UUID(k)) == k for k in SEEN)   # a fresh uuid4 per call
 
 
 def test_undeclared_names_in_the_list_are_ignored(env):

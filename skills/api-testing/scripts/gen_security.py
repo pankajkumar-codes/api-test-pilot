@@ -9,8 +9,8 @@ import re
 
 from gen_integration import build_resources
 from gen_common import (
-    BODY_METHODS, SAFE_METHODS, Expr, Module, has_json_body, is_admin_endpoint, is_list_endpoint, rate_probe, params_in, path_params,
-    py, sample_body, supported_body, writable_props,
+    BODY_METHODS, SAFE_METHODS, Expr, Module, has_json_body, has_resource_id, is_admin_endpoint, is_list_endpoint, rate_probe, params_in,
+    path_params, py, sample_body, service_only, supported_body, writable_props,
 )
 
 PRIVILEGED = {"is_admin": True, "isAdmin": True, "admin": True, "role": "admin", "owner_id": 424242,
@@ -45,7 +45,7 @@ def _simple_get(doc: dict, need_auth: bool | None = None) -> dict | None:
 def generate(doc: dict, mod: Module) -> None:
     eps = [e for e in doc["endpoints"] if supported_body(e)]
     _api2(doc, eps, mod)
-    _api1(eps, mod)
+    _api1(doc, eps, mod)
     _api3(doc, eps, mod)
     _api4(doc, eps, mod)
     _api5(eps, mod)
@@ -157,10 +157,13 @@ def _victim_read(ep: dict, eps: list[dict]) -> dict | None:
     return None
 
 
-def _api1(eps: list[dict], mod: Module) -> None:
+def _api1(doc: dict, eps: list[dict], mod: Module) -> None:
+    schemes = doc.get("security_schemes") or {}
     for ep in eps:
-        if not (path_params(ep) and ep.get("auth_required") and ep["method"] in ("GET", "PUT", "PATCH", "DELETE")):
-            continue
+        if not (has_resource_id(ep) and ep.get("auth_required") and ep["method"] in ("GET", "PUT", "PATCH", "DELETE")):
+            continue   # a lookup (/slugs/{slug}/availability) answers for any value, so another user's value proves nothing
+        if service_only(ep, schemes):
+            continue   # the caller is a service, not a user: there is no other user's object to reach
         name = mod.unique('test_api1_bola_' + ep['id'])
         if ep["method"] == "GET":
             mod.add("@pytest.mark.intrusive\n"

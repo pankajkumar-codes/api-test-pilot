@@ -103,6 +103,11 @@ Credentials are read from environment variables, never from files. Variables thi
   APITEST_PATH_<PARAM>      id of an existing resource for path parameters
   APITEST_VICTIM_<PARAM>    id of ANOTHER user's resource (BOLA checks)
   APITEST_TOKEN_CMD         command (no shell) whose output is a fresh token; run once when a call gets 401, then the call is retried (_B for user B)
+  APITEST_ROLE_TOKEN_CMD_<ROLE>   the same for one role of the role matrix
+  APITEST_ONLY_OPS / APITEST_SKIP_OPS / APITEST_LAST_OPS   operation ids or globs (comma-separated): run only these, leave these out,
+                            run these after everything else (also --apitest-only-ops, --apitest-skip-ops, --apitest-last-ops)
+  APITEST_CARRY_FILE        JSON file {{"verifySignup.body.code": {{"from": "startSignup", "take": "body.code"}}}}: values one answer hands to a later request
+  APITEST_EDGE_HEADERS      security headers a CDN or gateway adds in front of the origin (X-Content-Type-Options, ...)
   APITEST_TENANT_WRITES=yes also call write operations in the other tenant (tenant isolation matrix; default reads only)
   APITEST_ROLE_MATRIX       JSON file {{"operationId": {{"allow": ["owner"], "deny": ["billing"]}}}}; each role needs APITEST_TOKEN_<ROLE>
   APITEST_IDS_FILE          JSON file {{"path": {{param: id}}, "victim": {{param: id}}}} instead of many variables
@@ -131,15 +136,20 @@ def pytest_addoption(parser):
     group.addoption("--apitest-delay-ms", metavar="MS", help="pause at least MS milliseconds between requests (env: APITEST_DELAY_MS)")
     group.addoption("--apitest-read-only", action="store_true", help="public-sandbox mode: send only GET/HEAD/OPTIONS and no active probes (env: APITEST_READ_ONLY=yes)")
     group.addoption("--apitest-rps", metavar="N", help="send at most N requests per second (env: APITEST_RPS)")
+    group.addoption("--apitest-only-ops", metavar="IDS", help="run only tests of these operation ids or globs, comma-separated (env: APITEST_ONLY_OPS)")
+    group.addoption("--apitest-skip-ops", metavar="IDS", help="leave out tests that call these operation ids or globs (env: APITEST_SKIP_OPS)")
+    group.addoption("--apitest-last-ops", metavar="IDS", help="run tests that call these operation ids or globs after the others (env: APITEST_LAST_OPS)")
 
 
 def pytest_configure(config):
-    for opt, var in (("apitest_delay_ms", "APITEST_DELAY_MS"), ("apitest_rps", "APITEST_RPS")):
+    for opt, var in (("apitest_delay_ms", "APITEST_DELAY_MS"), ("apitest_rps", "APITEST_RPS"), ("apitest_only_ops", "APITEST_ONLY_OPS"),
+                     ("apitest_skip_ops", "APITEST_SKIP_OPS"), ("apitest_last_ops", "APITEST_LAST_OPS")):
         if config.getoption(opt, None) not in (None, ""):
             os.environ[var] = str(config.getoption(opt))  # the command line wins over the environment
     if config.getoption("apitest_read_only", False):
         os.environ["APITEST_READ_ONLY"] = "yes"
     config.addinivalue_line("markers", "smoke: quick reachability checks")
+    config.addinivalue_line("markers", "ops(*ids): the operations a test calls (for APITEST_ONLY_OPS, APITEST_SKIP_OPS and APITEST_LAST_OPS)")
     config.addinivalue_line("markers", "intrusive: active probes; run only against a confirmed non-production target you are authorized to test")
     config.addinivalue_line("markers", "session_end: calls an endpoint that probably ends the caller's session (sign-out, revoke, password change); runs last")
     config.addinivalue_line("markers", "rate_limit: sends a quick burst to see the API throttle; skips when APITEST_RPS or APITEST_DELAY_MS paces the run")
@@ -158,6 +168,16 @@ def pytest_sessionstart(session):
 
 def pytest_collection_modifyitems(config, items):
     """Run the tests that delete or overwrite existing data last, so they cannot remove the ids other tests rely on."""
+    only, skip, last = (rt.op_globs(os.environ.get(v, "")) for v in ("APITEST_ONLY_OPS", "APITEST_SKIP_OPS", "APITEST_LAST_OPS"))
+    if only or skip:
+        keep, dropped = [], []
+        for item in items:
+            ops = rt.item_ops(item)
+            out = (only and not any(rt.op_matches(o, only) for o in ops)) or (skip and any(rt.op_matches(o, skip) for o in ops))
+            (dropped if out else keep).append(item)
+        if dropped:
+            config.hook.pytest_deselected(items=dropped)
+            items[:] = keep
     for item in items:
         if item.get_closest_marker("resets_state") and not rt.env_true("APITEST_ALLOW_DESTRUCTIVE"):
             item.add_marker(pytest.mark.skip(reason="calls an endpoint that recreates or wipes the server's data; "
@@ -166,7 +186,7 @@ def pytest_collection_modifyitems(config, items):
     def rank(item):
         if item.get_closest_marker("resets_state"):
             return 4    # last of all: it can delete the accounts and records every other test uses
-        if item.get_closest_marker("session_end"):
+        if item.get_closest_marker("session_end") or (last and any(rt.op_matches(o, last) for o in rt.item_ops(item))):
             return 3    # after everything else: these invalidate the token the other tests use (see APITEST_TOKEN_CMD for long runs)
         if not item.get_closest_marker("destructive"):
             return 0
@@ -237,7 +257,11 @@ def base_url():
 
 @pytest.fixture(scope="session")
 def api(base_url):
-    return rt.Api(base_url, SCHEMES)
+    try:
+        from endpoints import EP
+    except ImportError:
+        EP = {{}}
+    return rt.Api(base_url, SCHEMES, endpoints=EP)
 
 
 @pytest.fixture(autouse=True)
@@ -292,6 +316,9 @@ def endpoints_source(doc: dict) -> str:
             "deprecated": bool(ep.get("deprecated")),
         }
         args["optional_headers"] = tuple(optional_header_names(ep))
+        args["header_names"] = tuple(n for n in gen_common.declared_header_names(ep)
+                                     if n not in b["headers"] and n not in args["optional_headers"])
+        args["optional_query"] = tuple(p["name"] for p in gen_common.params_in(ep, "query") if not p.get("required"))
         args["unique"] = unique_body_fields(ep) if has_body else {}
         args["guessed"] = tuple(guessed_query(ep)) + (tuple(guessed_body(ep)) if has_body else ())
         parts = [f"{k}={py(v)}" for k, v in args.items() if v not in ([], {}, (), None, False) or k in ("id", "method", "path")]

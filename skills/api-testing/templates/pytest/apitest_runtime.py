@@ -37,12 +37,14 @@ SECRET_HEADERS = {
 # return. Names are snake_cased first, so "author" does not match.
 SENSITIVE_FIELD_RE = re.compile(
     r"(^|_)(password|passwd|pwd|password_hash|secret|client_secret|hash|salt|ssn|cvv|private_key|api_key|"
-    r"access_token|refresh_token|id_token|session_id|card_number)($|_)")
+    r"access_token|refresh_token|id_token|session_id|card_number|cvc|pin)($|_)")
 LOCAL_SUFFIXES = (".localhost",)  # Loopback names from RFC 6761 only. ".local" and ".internal" can be real company hosts.
 NON_PROD_ENVS = {"local", "dev", "development", "test", "testing", "staging", "stage", "qa", "sandbox"}
 PROD_ENVS = {"prod", "production", "live"}
 TRUTHY = {"1", "true", "yes", "y", "on"}
 UNREACHABLE_PREFIX = "target unreachable"
+# Body fields that carry a record version for optimistic concurrency (names are snake_cased first).
+VERSION_KEY_RE = re.compile(r"^_*(version|v|row_version|lock_version|revision|rev|etag|e_tag|version_number|concurrency_token)$")
 GATE_PREFIX = "safety gate:"
 
 
@@ -219,6 +221,7 @@ def _secret_values() -> list[str]:
         val = part.partition("=")[2].strip()
         if len(val) >= 4:
             vals.add(val)
+    vals.update(str(v) for v in CARRIED.values() if len(str(v)) >= 6)   # one-time codes carried between requests
     return sorted(vals, key=len, reverse=True)
 
 
@@ -300,7 +303,8 @@ def take_exchanges() -> str:
     """JSON for the JUnit property, or "" when nothing was recorded. Shrinks bodies until it fits in 20 000 characters."""
     if not EXCHANGES:
         return ""
-    items = [dict(e) for e in EXCHANGES]
+    # scrub again: a value carried from an answer (a one-time code) becomes secret only after that answer was logged
+    items = [{k: (_scrub_text(v) if isinstance(v, str) else v) for k, v in e.items()} for e in EXCHANGES]
     limit = MAX_BODY_CHARS
     while True:
         out = json.dumps({"total": _exchange_count[0], "items": items}, ensure_ascii=False)
@@ -325,6 +329,23 @@ def describe(resp: requests.Response) -> str:
 
 
 _FILES: dict[str, Any] = {}
+CARRIED: dict[tuple, Any] = {}   # (operation id, take) -> value seen in an answer, for APITEST_CARRY_FILE
+
+
+def take_value(resp: requests.Response, take: str) -> Any:
+    """`header.<Name>` or `body.<dotted path>` (numbers index lists) from an answer; None when it is not there."""
+    where, _, rest = take.partition(".")
+    if where == "header":
+        return resp.headers.get(rest)
+    cur: Any = json_of(resp)
+    for part in rest.split("."):
+        if isinstance(cur, dict):
+            cur = cur.get(part)
+        elif isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
+            cur = cur[int(part)]
+        else:
+            return None
+    return cur if isinstance(cur, (str, int, float)) and not isinstance(cur, bool) else None
 
 
 def read_json_env_file(var: str) -> dict:
@@ -346,12 +367,39 @@ def read_json_env_file(var: str) -> dict:
 
 def example_overrides(ep: "Endpoint") -> dict:
     """Values from APITEST_EXAMPLES_FILE for this operation: {"createFiling.period_start": "2024-04-01", "*.state_code": "27"}.
-    The operation id (or `*` for every operation) comes first, the body field or query parameter name after the dot."""
+    The operation id (or `*` for every operation) comes first, the body field, query parameter or header name after the dot.
+    An entry for this operation wins over a `*` entry."""
     out: dict = {}
-    for key, val in read_json_env_file("APITEST_EXAMPLES_FILE").items():
+    items = read_json_env_file("APITEST_EXAMPLES_FILE").items()
+    for key, val in sorted(items, key=lambda kv: str(kv[0]).partition(".")[0] != "*"):
         op, _, name = str(key).partition(".")
         if name and op in ("*", ep.id):
             out[name] = val
+    return out
+
+
+def _example_headers(ep: "Endpoint", given: dict) -> dict:
+    """Example-file values for headers the operation declares (an edit token, a tenant header), matched without regard to case."""
+    declared = {n.lower(): n for n in (*ep.headers, *ep.optional_headers, *ep.header_names)}
+    return {declared[k.lower()]: str(v) for k, v in given.items() if k.lower() in declared}
+
+
+def op_globs(text: str) -> list[str]:
+    return [x.strip() for x in text.split(",") if x.strip()]
+
+
+def op_matches(op: str, globs: list[str]) -> bool:
+    """Operation id against globs such as postMe*Confirm (case matters, as in operation ids)."""
+    import fnmatch
+    return any(fnmatch.fnmatchcase(op, g) for g in globs)
+
+
+def item_ops(item: Any) -> list[str]:
+    """The operations a collected test calls: its ops marker, plus an op_id parameter (the tenant and role matrices)."""
+    out = [str(a) for m in item.iter_markers("ops") for a in m.args]
+    params = getattr(getattr(item, "callspec", None), "params", {}) or {}
+    if isinstance(params.get("op_id"), str) and params["op_id"]:
+        out.append(params["op_id"])
     return out
 
 
@@ -417,7 +465,7 @@ def optional_header_values(ep: "Endpoint") -> dict:
         if val:
             out[real] = val
         elif real.lower() == "idempotency-key":
-            out[real] = "apitest-" + uuid.uuid4().hex
+            out[real] = str(uuid.uuid4())
         else:
             out[real] = "*"
     return out
@@ -455,6 +503,8 @@ def fail(resp: requests.Response | None, msg: str, severity: str | None = None, 
     if drift:
         suffix += ("\n  note: set APITEST_SEND_OPTIONAL_HEADERS=" + ",".join(drift) +
                    " to send it on every operation that declares it, and mark it required in the spec.")
+    if getattr(resp, "_refresh_note", ""):
+        suffix += "\n  note: " + resp._refresh_note
     if resp is not None and 400 <= resp.status_code < 500 and guessed:
         suffix += ("\n  note: the spec gives no example or default for parameter(s) or field(s) "
                    + ", ".join(guessed) + ", so the request used an invented value; a "
@@ -569,6 +619,8 @@ class Endpoint:
     guessed: tuple = ()                              # query params / body fields ("body.name") the baseline sends with an invented value
     headers: dict = field(default_factory=dict)      # baseline valid headers (required params)
     optional_headers: tuple = ()                     # headers the spec declares as optional (APITEST_SEND_OPTIONAL_HEADERS can send them)
+    header_names: tuple = ()                         # every other declared header (credential-like names too), for APITEST_EXAMPLES_FILE
+    optional_query: tuple = ()                       # optional query parameters, sent when APITEST_EXAMPLES_FILE gives a value
     body: Any = UNSET                                # baseline valid JSON body
     unique: dict = field(default_factory=dict)       # body fields that get a run tag on baseline creates: name -> {"max": maxLength}
     content_type: str | None = None
@@ -687,6 +739,10 @@ def skip_if_own_guess(resp: requests.Response, codes: Any, what: str) -> None:
                     f"no example or default for parameter(s) or field(s) {', '.join(guessed)}, so the request used an "
                     "invented value and the refusal may be that value being rejected. Add an `example` to the spec, or set it "
                     "in APITEST_EXAMPLES_FILE, to get a verdict")
+    if resp.status_code == 409 and getattr(resp, "_stale_version", False):
+        pytest.skip(f"could not verify: {what or 'request'}: expected {list(codes)}, got 409; the body carries a record version "
+                    "that could not be refreshed from a read of the record (no readable record at the same path, or the read "
+                    "has no such field), so the server may be refusing a stale version")
     if resp.status_code == 412 and any(k.lower() == "if-match" for k in resp.request.headers):
         pytest.skip(f"could not verify: {what or 'request'}: expected {list(codes)}, got 412; the If-Match version was stale "
                     "(an earlier test changed the record) and could not be refreshed from a read of it")
@@ -706,6 +762,11 @@ def is_duplicate_refusal(resp: requests.Response) -> bool:
 
 
 def expect_ok(resp: requests.Response, ep: Endpoint, what: str = "") -> None:
+    if ep.deprecated and resp.status_code < 500 and (str(resp.status_code) in ep.responses or _status_ok(resp.status_code, ep.ok or ("2xx",))):
+        return   # a deprecated operation may answer with any status it documents (410 Gone, 301 to its successor)
+    if ep.deprecated and not _status_ok(resp.status_code, ep.ok or ("2xx",)) and resp.status_code < 500:
+        skip_if_own_guess(resp, ep.ok or ("2xx",), what)
+        fail(resp, f"{what or 'request'}: deprecated operation answered {resp.status_code}, which it does not document", "LOW")
     if ep.method == "POST" and not _status_ok(resp.status_code, ep.ok or ("2xx",)) and is_duplicate_refusal(resp):
         # Every create test sends the same body. If the target keeps data and enforces unique fields, only the
         # first create works. That is a test data problem, not a bug, so report a skip.
@@ -769,7 +830,8 @@ def expect_echo(resp: requests.Response, sent: Any, keys: list) -> None:
     if isinstance(got, dict) and isinstance(got.get("data"), dict) and not any(k in got for k in keys):
         got = got["data"]
     if isinstance(got, dict) and isinstance(sent, dict):
-        diff = {k: (sent[k], got[k]) for k in keys if k in sent and k in got and got[k] != sent[k]}
+        diff = {k: (sent[k], got[k]) for k in keys if k in sent and k in got and got[k] != sent[k]
+                and not VERSION_KEY_RE.search(_camel_to_snake(str(k)))}   # a write moves the version on by design
         if diff:
             fail(resp, f"returned fields differ from what was sent (sent, got): {redact(diff)}")
 
@@ -864,7 +926,8 @@ def check(resp: requests.Response, ep: Endpoint, expect: str, sent: Any = None, 
         if expect == "echo" and isinstance(sent, dict) and 200 <= resp.status_code < 300:
             got = json_of(resp)
             if isinstance(got, dict):
-                diff = {k: (v, got[k]) for k, v in sent.items() if k in got and got[k] != v}
+                diff = {k: (v, got[k]) for k, v in sent.items() if k in got and got[k] != v
+                        and not VERSION_KEY_RE.search(_camel_to_snake(str(k)))}
                 if diff:
                     fail(resp, f"{what or 'value'} did not round-trip unchanged: {redact(diff)}", "LOW")
 
@@ -881,7 +944,8 @@ def expect_contract(resp: requests.Response, ep: Endpoint) -> None:
     if want_ct and resp.content and got_ct != want_ct and not (want_ct.endswith("json") and got_ct.endswith("json")):
         errs.append(f"Content-Type {got_ct or '(none)'} != documented {want_ct}")
     schema = spec.get("schema")
-    if schema and resp.content:
+    json_doc = not want_ct or want_ct.endswith("json")
+    if schema and resp.content and json_doc:   # a file download (xlsx, pdf, csv) is checked by status and Content-Type only
         body = json_of(resp)
         if body is UNSET:
             errs.append("body is not valid JSON")
@@ -902,6 +966,11 @@ TRAVERSAL_RE = re.compile(r"root:[x*]:0:0|\[boot loader\]|ami-id|instance-id|SSH
 def require_flag(name: str, why: str) -> None:
     if not env_true(name):
         pytest.skip(f"{why}: set {name}=yes")
+
+
+def fresh_key() -> str:
+    """A new Idempotency-Key (a uuid4, which also satisfies `format: uuid`)."""
+    return str(uuid.uuid4())
 
 
 def random_token(prefix: str = "") -> str:
@@ -1162,12 +1231,19 @@ def expect_no_error_leak(resp: requests.Response) -> None:
         fail(resp, "error response exposes a stack trace or database error", "MEDIUM", "API8:2023 security misconfiguration")
 
 
+def edge_headers() -> set[str]:
+    """APITEST_EDGE_HEADERS=X-Content-Type-Options,Strict-Transport-Security: headers a CDN or gateway in front of the tested
+    origin adds, so their absence at the origin is not a finding."""
+    return {x.strip().lower() for x in os.environ.get("APITEST_EDGE_HEADERS", "").split(",") if x.strip()}
+
+
 def expect_security_headers(resp: requests.Response) -> None:
     h = {k.lower(): v for k, v in resp.headers.items()}
+    edge = edge_headers()
     issues = []
-    if h.get("x-content-type-options", "").lower() != "nosniff":
+    if h.get("x-content-type-options", "").lower() != "nosniff" and "x-content-type-options" not in edge:
         issues.append("missing X-Content-Type-Options: nosniff")
-    if resp.url.startswith("https://") and "strict-transport-security" not in h:
+    if resp.url.startswith("https://") and "strict-transport-security" not in h and "strict-transport-security" not in edge:
         issues.append("missing Strict-Transport-Security on HTTPS")
     if re.search(r"/\d|\d\.\d", h.get("server", "")):
         issues.append(f"Server header discloses a version ({h['server']})")
@@ -1201,17 +1277,64 @@ def _camel_to_snake(name: str) -> str:
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).replace("-", "_").lower()
 
 
+_NOT_SECRET_WORDS = {"required", "optional", "enabled", "disabled", "none", "null", "true", "false", "yes", "no", "set",
+                     "unset", "bcrypt", "argon2", "argon2id", "scrypt", "pbkdf2", "sha256", "sha512", "plain", "hidden", "masked"}
+_EMAIL_VALUE_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_MASKED_RE = re.compile(r"[*\u2022]{2,}|[xX]{4,}")
+# Keys that describe a secret rather than hold one: passwordMin, password_policy, token_expires_at, secret_rotated_at.
+_SETTING_KEY_RE = re.compile(r"_(min|max|min_length|max_length|length|len|policy|required|enabled|disabled|expires_at|expiry|expires_in|"
+                             r"ttl|rotated_at|updated_at|changed_at|set_at|created_at|count|attempts|strength|hint|type|format|rules?)$|"
+                             r"^(min|max|is|has)_")
+# Fields where the digits are the secret, so a number or a short value leaks just as much.
+_DIGIT_SECRET_RE = re.compile(r"(^|_)(ssn|cvv|cvc|card_number|pin)($|_)")
+
+
+def leaks_secret(key: str, value: Any) -> bool:
+    """Whether a field whose name marks it as secret really carries one. Setting-style keys (`passwordMin: 8`,
+    `password_policy`) never do. For card numbers, SSNs, CVVs and PINs any value that is not masked counts, numbers too.
+    For passwords, secrets, hashes and tokens a string counts unless it is a setting word, masked or an email address."""
+    k = _camel_to_snake(key)
+    if _SETTING_KEY_RE.search(k) or value in (None, "") or isinstance(value, bool):
+        return False
+    if _DIGIT_SECRET_RE.search(k):
+        return isinstance(value, (int, float)) or (isinstance(value, str) and not _MASKED_RE.search(value))
+    if not isinstance(value, str):
+        return False
+    v = value.strip()
+    return bool(v) and v.lower() not in _NOT_SECRET_WORDS and not _MASKED_RE.search(v) and not _EMAIL_VALUE_RE.match(v)
+
+
 def sensitive_fields(body: Any, path: str = "$") -> list[str]:
-    """Paths of response fields whose names mark them as secrets (password hashes, tokens...)."""
+    """Paths of response fields whose names mark them as secrets (password hashes, tokens...) and whose value is one."""
     out: list[str] = []
     if isinstance(body, dict):
         for k, v in body.items():
-            if SENSITIVE_FIELD_RE.search(_camel_to_snake(str(k))) and v not in (None, "", False):
+            if SENSITIVE_FIELD_RE.search(_camel_to_snake(str(k))) and not isinstance(v, (dict, list)) and leaks_secret(str(k), v):
                 out.append(f"{path}.{k}")
             out += sensitive_fields(v, f"{path}.{k}")
     elif isinstance(body, list):
         for i, v in enumerate(body[:20]):
             out += sensitive_fields(v, f"{path}[{i}]")
+    return out
+
+
+def flip_signature(sig: str) -> str | None:
+    """The signature with one bit of its middle byte flipped. Changing the last base64url character is not enough: its low
+    bits can be padding (4 of 6 bits for a 64-byte ES256 signature), so the decoded bytes may not change at all."""
+    try:
+        raw = bytearray(base64.urlsafe_b64decode(sig + "=" * (-len(sig) % 4)))
+    except (ValueError, TypeError):
+        raw = bytearray()
+    if not raw:   # not base64url: change a middle character, where all of its bits count
+        if not sig:
+            return None
+        i = len(sig) // 2
+        return sig[:i] + ("A" if sig[i] != "A" else "B") + sig[i + 1:]
+    original = bytes(raw)
+    raw[len(raw) // 2] ^= 0x01
+    out = base64.urlsafe_b64encode(bytes(raw)).rstrip(b"=").decode()
+    if base64.urlsafe_b64decode(out + "=" * (-len(out) % 4)) == original:   # cannot happen with a flipped bit; never send a no-op
+        return None
     return out
 
 
@@ -1221,7 +1344,9 @@ def jwt_variants(token: str) -> dict[str, str]:
     if len(parts) != 3:
         return {}
     b64 = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).rstrip(b"=").decode()  # noqa: E731
-    flipped = parts[2][:-1] + ("A" if parts[2][-1] != "A" else "B")
+    flipped = flip_signature(parts[2])
+    if flipped is None:
+        return {}
     return {
         "bad_signature": ".".join(parts[:2] + [flipped]),
         "alg_none": f"{b64({'alg': 'none', 'typ': 'JWT'})}.{parts[1]}.",
@@ -1306,7 +1431,8 @@ RETRY_METHODS = {"GET", "HEAD", "OPTIONS"}  # safe to repeat. Writes are not ret
 
 class Api:
     def __init__(self, base_url: str, schemes: dict, timeout: float | None = None,
-                 delay_ms: float | None = None, rps: float | None = None, retries: int | None = None):
+                 delay_ms: float | None = None, rps: float | None = None, retries: int | None = None,
+                 endpoints: dict | None = None):
         self.base_url = base_url.rstrip("/")
         self.schemes = schemes
         self.timeout = timeout or float(os.environ.get("APITEST_TIMEOUT", "15"))
@@ -1316,11 +1442,15 @@ class Api:
         self._refreshes, self._last_refresh = 0, -10.0
         self.unreachable = 0  # requests dropped after a connection error (counted as skipped, not failed)
         self.session = requests.Session()
+        self._bare = requests.Session()    # calls without the configured credentials: never carries cookies from earlier answers
+        self.endpoints: dict = endpoints or {}
+        self.refresh_note = ""
         self.host = target_host(self.base_url)
         if self.host is None:
             raise pytest.UsageError("APITEST_BASE_URL must be a plain http(s) URL (no backslashes, spaces or ambiguous host).")
         if is_local_host(self.host):
             self.session.trust_env = False  # local targets go direct, not through a proxy
+            self._bare.trust_env = False
         elif not target_env() and not read_only():
             raise pytest.UsageError(
                 f"Target {self.host} is not local. Set APITEST_TARGET_ENV (local/dev/staging/prod...) to confirm "
@@ -1381,8 +1511,14 @@ class Api:
         when a call with credentials gets 401, at most MAX_REFRESHES times per run and not more than once per 5 s; True when the
         token changed, so the caller sends the request again. The token goes into the credential variable of the first scheme
         (read only from this process's environment) and is redacted like any other secret; the output is never printed."""
-        cmd = os.environ.get("APITEST_TOKEN_CMD" + ("_B" if who == "B" else ""), "").strip()
-        if not cmd or self._refreshes >= self.MAX_REFRESHES or time.monotonic() - self._last_refresh < 5:
+        cmd_var = "APITEST_TOKEN_CMD" + ("_B" if who == "B" else "")
+        self.refresh_note = ""
+        if not os.environ.get(cmd_var, "").strip():
+            return False
+        if self._refreshes >= self.MAX_REFRESHES:
+            self.refresh_note = f"{cmd_var} already ran {self.MAX_REFRESHES} times in this run, so the token was not renewed"
+            return False
+        if time.monotonic() - self._last_refresh < 5:
             return False
         names = next(((self.schemes.get(s) or {}).get("env") for alt in ep.sec for s in alt if (self.schemes.get(s) or {}).get("env")), None)
         if not names:
@@ -1390,12 +1526,13 @@ class Api:
         var = names[0] + ("_B" if who == "B" else "")
         self._refreshes += 1
         self._last_refresh = time.monotonic()
-        try:
-            out = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=60, check=False)
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+        token = run_token_cmd(cmd_var)
+        if not token:
+            self.refresh_note = f"{cmd_var} failed or printed nothing, so the token was not renewed"
             return False
-        token = (out.stdout or "").strip().splitlines()[0].strip() if out.returncode == 0 and (out.stdout or "").strip() else ""
-        if not token or token == os.environ.get(var):
+        if token == os.environ.get(var):
+            self.refresh_note = (f"{cmd_var} printed the same token that was just refused; if it caches tokens, let it mint a new "
+                                 "one when APITEST_TOKEN_REJECTED=yes is set (the suite sets it for the command after a 401)")
             return False
         os.environ[var] = token
         return True
@@ -1464,7 +1601,7 @@ class Api:
                 return time.monotonic() - start
         return None
 
-    def _request(self, method: str, url: str, transient: str = "skip", **kw: Any) -> requests.Response:
+    def _request(self, method: str, url: str, transient: str = "skip", session: Any = None, **kw: Any) -> requests.Response:
         """Every request goes through here and is paced. A failure to CONNECT is retried (safe methods only) and then ends the
         test as "target unreachable" (a skip, or a failure for smoke tests or APITEST_UNREACHABLE=fail). An error after the
         connection was made (drop, reset, hang, truncated body) is a finding: the test fails with a clear message, for every
@@ -1475,7 +1612,7 @@ class Api:
         for attempt in range(attempts):
             self._pace()
             try:
-                resp = self.session.request(method, url, **kw)
+                resp = (session or self.session).request(method, url, **kw)
                 record_exchange(resp)
                 return resp
             except requests.exceptions.RequestException as exc:
@@ -1514,14 +1651,22 @@ class Api:
              query: Any = UNSET, headers: dict | None = None, body: Any = UNSET, raw: Any = None,
              content_type: Any = UNSET, timeout: float | None = None, victim: bool = False,
              transient: str = "skip", _refresh: bool = True, _retry_dup: bool = True,
-             _force_if_match: bool = False) -> requests.Response:
-        """transient: "skip" (default) skips the test when the target is unreachable; "raise" lets the error propagate."""
+             _force_if_match: bool = False, _carry: bool = True) -> requests.Response:
+        """transient: "skip" (default) skips the test when the target is unreachable; "raise" lets the error propagate.
+
+        Values from APITEST_EXAMPLES_FILE replace the generated ones wherever a test left the baseline value in place, also
+        when the test passes its own body or query to vary one field. Optional query parameters and declared headers the
+        file names are added. Calls without credentials use a session with no cookies, so a cookie an earlier answer set
+        cannot authenticate them."""
         if ep.method not in ("GET", "HEAD", "OPTIONS"):
             skip_writes_on_production()
+        carried = self.carried_values(ep) if (_carry and auth == "default") else {}
         ids = {}
         for name, meta in ep.path_params.items():
             if path and name in path:
                 ids[name] = path[name]
+            elif name in carried.get("path", {}):
+                ids[name] = carried["path"][name]
             else:
                 ids[name] = self.pid(name, meta.get("default"), victim=victim)
         url = self.base_url + re.sub(
@@ -1532,23 +1677,32 @@ class Api:
         q = dict(ep.query) if query is UNSET else dict(query)
         given = example_overrides(ep)
         used_examples: set[str] = set()
-        if given and query is UNSET:
-            for k in q:
-                if k in given:
+        if given:
+            for k in list(q):
+                if k in given and (query is UNSET or (k in ep.query and q[k] == ep.query[k])):
                     q[k] = given[k]
                     used_examples.add(k)
+            for k in ep.optional_query:
+                if k in given and k not in q:
+                    q[k] = given[k]
+        q.update(carried.get("query", {}))
         h = dict(ep.headers)
+        h.update(_example_headers(ep, given))
         h.update(optional_header_values(ep))
+        h.update(carried.get("header", {}))
+        explicit = {k.lower() for k in (headers or {})}
+        for k in list(h):   # a fresh key per request: one key sent with two different bodies is a refusal, not a bug
+            if k.lower() == "idempotency-key" and k.lower() not in explicit:
+                h[k] = str(uuid.uuid4())
         h.update(headers or {})
         cookies: dict = cookies_from_env() if auth == "default" else {}
         AUTH_NAMES.update(k.lower() for k in cookies)
         if ep.sec and auth in ("default", "invalid"):
             ah, aq, ac = self.credentials(ep.sec, who, invalid=(auth == "invalid"))
             h.update(ah), q.update(aq), cookies.update(ac)
-        if auth == "default" and ep.method in ("PUT", "PATCH", "DELETE") and not (headers and any(k.lower() == "if-match" for k in headers)):
-            self.refresh_if_match(ep, url, h, cookies, force=_force_if_match)
         kwargs: dict[str, Any] = {}
         ctype = ep.content_type if content_type is UNSET else content_type
+        payload: Any = UNSET
         if raw is not None:
             kwargs["data"] = raw
             h["Content-Type"] = ctype or "application/json"
@@ -1556,32 +1710,52 @@ class Api:
             payload = unique_body(ep, ep.body) if body is UNSET else body
             if body is UNSET:
                 payload = login_overrides(ep, payload)
-            if given and body is UNSET and isinstance(payload, dict):
+            base = ep.body if isinstance(ep.body, dict) else {}
+            if given and isinstance(payload, dict):
                 payload = dict(payload)
                 for k in payload:
-                    if k in given:
+                    if k in given and (body is UNSET or (k in base and payload[k] == base[k])):
                         payload[k] = given[k]
                         used_examples.add("body." + k)
-            if payload is not UNSET:
-                if ctype and "x-www-form-urlencoded" in ctype:
-                    kwargs["data"] = payload
-                elif ctype and "json" not in ctype and ctype != "application/json":
-                    kwargs["data"] = payload if isinstance(payload, (str, bytes)) else json.dumps(payload)
+            if carried.get("body") and isinstance(payload, dict):
+                payload = {**payload, **{k: v for k, v in carried["body"].items()
+                                         if body is UNSET or k not in base or payload.get(k) == base.get(k)}}
+        stale_version = False
+        if auth == "default" and ep.method in ("PUT", "PATCH", "DELETE"):
+            stale_version = self.refresh_state(ep, url, h, cookies, payload, body is UNSET, explicit,
+                                               force_if_match=_force_if_match)
+            if isinstance(payload, dict) and payload is not UNSET and isinstance(self._fresh_body, dict):
+                payload = self._fresh_body
+        if raw is None and payload is not UNSET:
+            if ctype and "x-www-form-urlencoded" in ctype:
+                kwargs["data"] = payload
+            elif ctype and "json" not in ctype and ctype != "application/json":
+                kwargs["data"] = payload if isinstance(payload, (str, bytes)) else json.dumps(payload)
+                h["Content-Type"] = ctype
+            else:
+                kwargs["json"] = payload
+                if ctype:
                     h["Content-Type"] = ctype
-                else:
-                    kwargs["json"] = payload
-                    if ctype:
-                        h["Content-Type"] = ctype
+        session = self.session
+        if auth != "default":
+            session = self._bare
+            session.cookies.clear()
         resp = self._request(ep.method, url, transient=transient, params=q or None, headers=h, cookies=cookies or None,
-                             timeout=timeout or self.timeout, allow_redirects=False, **kwargs)
+                             timeout=timeout or self.timeout, allow_redirects=False, session=session, **kwargs)
         resp._sent_body = kwargs.get("json", kwargs.get("data", UNSET)) if raw is None else UNSET  # type: ignore[attr-defined]
-        if resp.status_code == 401 and _refresh and auth == "default" and ep.sec and self.refresh_token(ep, who):
-            return self.send(ep, auth=auth, who=who, path=path, query=query, headers=headers, body=body, raw=raw,
-                             content_type=content_type, timeout=timeout, victim=victim, transient=transient, _refresh=False)
+        resp._stale_version = stale_version  # type: ignore[attr-defined]
+        self.capture(ep, resp)
+        if resp.status_code == 401 and _refresh and auth == "default" and ep.sec:
+            if self.refresh_token(ep, who):
+                return self.send(ep, auth=auth, who=who, path=path, query=query, headers=headers, body=body, raw=raw,
+                                 content_type=content_type, timeout=timeout, victim=victim, transient=transient, _refresh=False,
+                                 _carry=_carry)
+            resp._refresh_note = self.refresh_note  # type: ignore[attr-defined]
         if (_retry_dup and ep.unique and unique_bodies_on() and ep.method == "POST" and body is UNSET and raw is None and is_duplicate_refusal(resp)):
             # a tagged field still collided (the server keeps another field unique): one more try with a new tag
             return self.send(ep, auth=auth, who=who, path=path, query=query, headers=headers, body=body, raw=raw,
-                             content_type=content_type, timeout=timeout, victim=victim, transient=transient, _refresh=_refresh, _retry_dup=False)
+                             content_type=content_type, timeout=timeout, victim=victim, transient=transient, _refresh=_refresh,
+                             _retry_dup=False, _carry=_carry)
         resp._optional_headers = tuple(ep.optional_headers)  # type: ignore[attr-defined]
         resp._guessed = tuple(  # type: ignore[attr-defined]
             n for n in ep.guessed
@@ -1589,20 +1763,105 @@ class Api:
                                            or (n in q and q[n] == ep.query.get(n))))
         return resp
 
-    def refresh_if_match(self, ep: Endpoint, url: str, h: dict, cookies: dict, force: bool = False) -> None:
-        """An operation the spec gives a required If-Match header gets the record's current ETag: the record is read first with the
-        same credentials, because an earlier test may have changed it. Nothing changes when the read has no ETag."""
-        name = next((k for k in ep.headers if k.lower() == "if-match"), "If-Match" if force else None)
-        if name is None:
-            return
+    _fresh_body: Any = None
+
+    def refresh_state(self, ep: Endpoint, url: str, h: dict, cookies: dict, payload: Any, baseline_body: bool,
+                      explicit: set, force_if_match: bool = False) -> bool:
+        """Before a write, read the record once with the same credentials, because an earlier test may have changed it:
+        - an If-Match header the operation declares (required or optional) gets the record's current ETag;
+        - a version field in the body (version, revision, lockVersion, etag ...) that the test left at its baseline value gets
+          the record's current value, so optimistic-concurrency checks do not refuse it as stale.
+        A version field the test set on purpose is left alone. Returns True when the body carries a version that could not be
+        refreshed (no readable record, or no such field on it), so a 409 is "could not verify" rather than a failure."""
+        self._fresh_body = None
+        declared = [*ep.headers, *ep.optional_headers]
+        name = next((k for k in declared if k.lower() == "if-match"), "If-Match" if force_if_match else None)
+        if name is not None and name.lower() in explicit:
+            name = None
+        base = ep.body if isinstance(ep.body, dict) else {}
+        vkeys = [k for k in payload if VERSION_KEY_RE.search(_camel_to_snake(str(k)))
+                 and (baseline_body or (k in base and payload[k] == base[k]))] if isinstance(payload, dict) and ep.method != "DELETE" else []
+        if name is None and not vkeys:
+            return False
         read_h = {k: v for k, v in h.items() if k.lower() not in ("if-match", "content-type", "idempotency-key")}
         try:
             r = self._request("GET", url, headers=read_h, cookies=cookies or None, timeout=self.timeout, allow_redirects=False)
         except Exception:   # noqa: BLE001 (any failure to read leaves the spec's own value in place)
-            return
-        etag = r.headers.get("ETag") if 200 <= r.status_code < 300 else None
-        if etag:
+            return bool(vkeys)
+        ok = 200 <= r.status_code < 300
+        etag = r.headers.get("ETag") if ok else None
+        if name is not None and etag:
             h[name] = etag
+        if not vkeys:
+            return False
+        record = _record(json_of(r)) if ok else None
+        if not isinstance(record, dict):
+            return True
+        fresh, missing = dict(payload), False
+        for k in vkeys:
+            if k in record:
+                fresh[k] = record[k]
+            elif etag and _camel_to_snake(str(k)) in ("etag", "e_tag"):
+                fresh[k] = etag
+            else:
+                missing = True
+        self._fresh_body = fresh
+        return missing
+
+    def refresh_if_match(self, ep: Endpoint, url: str, h: dict, cookies: dict, force: bool = False) -> None:
+        """Kept for suites generated before refresh_state: sets If-Match from a fresh read of the record."""
+        self.refresh_state(ep, url, h, cookies, None, False, set(), force_if_match=force)
+
+    # ---- values carried from one answer into a later request (APITEST_CARRY_FILE)
+    def carry_rules(self) -> list[dict]:
+        """Rules from APITEST_CARRY_FILE: {"verifySignup.body.code": {"from": "startSignup", "take": "body.data.code"}}.
+        The key names the operation that needs the value, where it goes (body, query, header or path) and its name. `take`
+        says where the value is in the answer of the `from` operation: `body.<dotted path>` (list positions are numbers) or
+        `header.<Name>`. By default the `from` operation is called again right before each request that needs the value,
+        because one-time codes work once; `"fresh": false` reuses the last value seen."""
+        out = []
+        for key, rule in read_json_env_file("APITEST_CARRY_FILE").items():
+            op, _, rest = str(key).partition(".")
+            where, _, name = rest.partition(".")
+            if not (op and name and where in ("body", "query", "header", "path")) or not isinstance(rule, dict):
+                raise pytest.UsageError(f"APITEST_CARRY_FILE: entry {key!r} must look like \"<operationId>.<body|query|header|path>.<name>\""
+                                        ": {\"from\": \"<operationId>\", \"take\": \"body.<path>\" or \"header.<Name>\"}")
+            if not isinstance(rule.get("from"), str) or not str(rule.get("take", "")).startswith(("body.", "header.")):
+                raise pytest.UsageError(f"APITEST_CARRY_FILE: entry {key!r} needs \"from\" (an operation id) and \"take\" (body.<path> or header.<Name>)")
+            out.append({"to": op, "where": where, "name": name, "from": rule["from"], "take": rule["take"],
+                        "fresh": rule.get("fresh", True) is not False})
+        return out
+
+    def capture(self, ep: Endpoint, resp: requests.Response) -> None:
+        """Keep the values that carry rules take from this operation's successful answers."""
+        if not 200 <= resp.status_code < 300 or not os.environ.get("APITEST_CARRY_FILE"):
+            return
+        for rule in self.carry_rules():
+            if rule["from"] != ep.id:
+                continue
+            val = take_value(resp, rule["take"])
+            if val not in (None, ""):
+                CARRIED[(rule["from"], rule["take"])] = val
+
+    def carried_values(self, ep: Endpoint) -> dict:
+        if not os.environ.get("APITEST_CARRY_FILE"):
+            return {}
+        out: dict = {}
+        for rule in self.carry_rules():
+            if rule["to"] != ep.id:
+                continue
+            key = (rule["from"], rule["take"])
+            if rule["fresh"] or key not in CARRIED:
+                src = self.endpoints.get(rule["from"])
+                if src is None:
+                    raise pytest.UsageError(f"APITEST_CARRY_FILE: operation {rule['from']!r} is not in this suite")
+                CARRIED.pop(key, None)
+                first = self.send(src, _carry=False)
+                if key not in CARRIED:
+                    pytest.skip(f"could not carry {rule['where']} {rule['name']!r} into {ep.id}: {rule['from']} answered "
+                                f"{first.status_code} without {rule['take']}")
+            out.setdefault(rule["where"], {})[rule["name"]] = CARRIED[key]
+        return out
 
     def get(self, url_path: str, **kw: Any) -> requests.Response:
         return self._request("GET", self.base_url + url_path, timeout=self.timeout, allow_redirects=False, **kw)
@@ -1610,6 +1869,21 @@ class Api:
     def raw_post(self, url: str, **kw: Any) -> requests.Response:
         skip_writes_on_production()
         return self._request("POST", url, timeout=self.timeout, allow_redirects=False, **kw)
+
+
+def run_token_cmd(cmd_var: str) -> str:
+    """Run the command in `cmd_var` (split like a shell would, run without a shell) and return the first line it prints, or ""
+    on any failure. The command sees APITEST_TOKEN_REJECTED=yes, so a command that caches tokens knows to mint a new one."""
+    cmd = os.environ.get(cmd_var, "").strip()
+    if not cmd:
+        return ""
+    try:
+        out = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=60, check=False,
+                             env={**os.environ, "APITEST_TOKEN_REJECTED": "yes"})
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return ""
+    text = (out.stdout or "").strip()
+    return text.splitlines()[0].strip() if out.returncode == 0 and text else ""
 
 
 # --------------------------------------------------------------------------- tenant isolation and role matrix
@@ -1664,9 +1938,11 @@ def role_check(api: "Api", ep: Endpoint, role: str, allowed: bool) -> None:
     roles must be refused (4xx). The call changes data when the operation is a write, so the usual write gates apply."""
     if ep is None:
         pytest.skip("no role matrix: set APITEST_ROLE_MATRIX to a JSON file ({\"createFiling\": {\"allow\": [\"owner\"], \"deny\": [\"billing\"]}}) and APITEST_TOKEN_<ROLE> per role")
-    token = os.environ.get("APITEST_TOKEN_" + re.sub(r"[^A-Za-z0-9]+", "_", role).strip("_").upper())
+    key = re.sub(r"[^A-Za-z0-9]+", "_", role).strip("_").upper()
+    token = os.environ.get("APITEST_TOKEN_" + key) or run_token_cmd("APITEST_ROLE_TOKEN_CMD_" + key)
     if not token:
-        pytest.skip(f"no token for role '{role}': set APITEST_TOKEN_{re.sub(r'[^A-Za-z0-9]+', '_', role).strip('_').upper()}")
+        pytest.skip(f"no token for role '{role}': set APITEST_TOKEN_{key} (or APITEST_ROLE_TOKEN_CMD_{key}, a command that prints one)")
+    os.environ["APITEST_TOKEN_" + key] = token
     if ep.method not in ("GET", "HEAD"):
         skip_writes_on_production()
         if ep.method == "DELETE":
@@ -1684,6 +1960,17 @@ def role_check(api: "Api", ep: Endpoint, role: str, allowed: bool) -> None:
     else:
         headers["Authorization"] = f"{(scheme.get('scheme') or 'bearer').capitalize()} {token}"
     resp = api.send(ep, auth="none", headers=headers, **({"query": query} if query is not None else {}))
+    if resp.status_code == 401 and os.environ.get("APITEST_ROLE_TOKEN_CMD_" + key):
+        fresh = run_token_cmd("APITEST_ROLE_TOKEN_CMD_" + key)   # the role's token expired: renew it once and ask again
+        if fresh and fresh != token:
+            os.environ["APITEST_TOKEN_" + key] = token = fresh
+            if query is not None:
+                query = {**query, scheme.get("name", "X-API-Key"): token}
+            elif scheme.get("type") == "apiKey":
+                headers[scheme.get("name", "X-API-Key")] = token
+            else:
+                headers["Authorization"] = f"{(scheme.get('scheme') or 'bearer').capitalize()} {token}"
+            resp = api.send(ep, auth="none", headers=headers, **({"query": query} if query is not None else {}))
     if allowed:
         if resp.status_code in (401, 403):
             fail(resp, f"role '{role}' is documented as allowed but was refused ({resp.status_code})", "MEDIUM", "API5:2023")

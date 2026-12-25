@@ -22,17 +22,23 @@ The generator prints the exact rerun command. The suite is `conftest.py` + `apit
 Headers the spec marks optional are not sent. If the server enforces one anyway, the failing write is reported as spec drift and names the header;
 `APITEST_SEND_OPTIONAL_HEADERS=Idempotency-Key,If-Match` sends them (see README).
 
-Run order: tests marked `destructive` run late and tests marked `session_end` (sign-out, revoke, password change) run last. For runs longer than the
-token lifetime set `APITEST_TOKEN_CMD`; for sign-in operations set `APITEST_LOGIN_*` and, for cookie-based refresh, `APITEST_COOKIES` (see README).
+Run order: tests marked `destructive` run late and tests marked `session_end` (sign-out, revoke, password change, confirming an email change) run
+last. `APITEST_LAST_OPS`, `APITEST_SKIP_OPS` and `APITEST_ONLY_OPS` (operation ids or globs) move, drop or select tests by the operations they call.
+For runs longer than the token lifetime set `APITEST_TOKEN_CMD`; for sign-in operations set `APITEST_LOGIN_*` and, for cookie-based refresh,
+`APITEST_COOKIES`. One-time codes that one answer hands to a later request go in `APITEST_CARRY_FILE` (see README).
 
 ## Expectations the generated tests encode
 - **Positive**: status in the documented 2xx set; JSON body parses when documented as JSON; fields sent that the
   response also returns must come back unchanged (`expect_echo`).
 - **Negative**: no credentials -> 401/403 (404 is also accepted when the path id had to be invented; set `APITEST_PATH_<NAME>` for the strict check on GET. Write operations always use an invented id, so an unauthenticated write that wrongly succeeds cannot change real data); unknown id -> 404 (exactly 404 only if the spec documents it, else any 4xx;
   for PUT/DELETE, which may legitimately upsert or be idempotent, only "no 5xx" unless 404 is documented);
-  malformed JSON / wrong content type / empty required body -> 4xx; error body validated against the documented error schema.
+  unknown-id tests apply only to resource ids (uuid or id-named parameters; slug, username and handle when a 404 is documented; never a lookup such
+  as `/slugs/{slug}/availability`; `x-apitest-resource-id: true|false` on the parameter decides);
+  malformed JSON / wrong content type -> 4xx, and an empty body only when the schema requires a field; error body validated against the documented error schema.
+- **Deprecated operations** pass with any status below 500 they document (410 Gone, for example). **File downloads** (a non-JSON documented
+  content type) are checked by status and Content-Type only.
 - **Edge**: unicode must round-trip; special characters, empty strings, nulls, `int64` overflow and 100k-character
-  strings must not 5xx; an empty object `{}` is sent when no property is required (no 5xx); documented min/max boundaries must be accepted. For fields whose name implies a structure (email, password, code, token, url, date, file name...) a run of `a` is not a valid value, so the length cases there only require a clean 2xx or 4xx. A 5xx is always a finding (MEDIUM).
+  strings must not 5xx; an empty object `{}` is sent when no property is required (no 5xx); documented min/max boundaries must be accepted (an exclusive bound, in the OpenAPI 3.0 or 3.1 spelling, moves the boundary by one for integers). A run of `a` of a valid length is expected to succeed only for free text: fields whose name implies a structure or a code (email, password, code, token, url, date, file name, country, timezone, locale, currency, status, type...), whose example has a shape (`US`, `Europe/London`, `INV-001`), or that name a stored record or a version (`guest_id`, `version`) only require a clean 2xx or 4xx. Every edge case keeps the other fields at their baseline and `APITEST_EXAMPLES_FILE` values. A 5xx is always a finding (MEDIUM).
 
 ## Data the tests need (environment variables)
 - Credentials: names are listed in `conftest.py` and by `intake.py` (`APITEST_<SCHEME>_TOKEN|USER|PASS|KEY`). Never ask for values in chat.

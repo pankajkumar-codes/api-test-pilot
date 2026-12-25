@@ -173,7 +173,7 @@ def test_runtime_redaction_and_validation_helpers(rest_suite):
     rt = load_runtime(rest_suite)
     assert rt.redact({"a": 1, "password": "x", "nested": [{"token": "y", "ok": 2}]}) == \
         {"a": 1, "password": "<redacted>", "nested": [{"token": "<redacted>", "ok": 2}]}
-    assert rt.sensitive_fields({"user": {"passwordHash": "x", "author": "ok"}, "items": [{"api_key": "k"}]}) == \
+    assert rt.sensitive_fields({"user": {"passwordHash": "$2b$12$Qx9", "author": "ok"}, "items": [{"api_key": "sk_live_51H"}]}) == \
         ["$.user.passwordHash", "$.items[0].api_key"]
     schema = {"type": "object", "required": ["id"], "properties": {
         "id": {"type": "integer"}, "tag": {"type": "string", "nullable": True}, "e": {"enum": ["a"]},

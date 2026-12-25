@@ -179,6 +179,8 @@ def _param(r: Resolver, p: Any, swagger2: bool) -> dict | None:
             out["example"] = redact_example(first["value"]) if isinstance(first["value"], (dict, list)) else first["value"]
     if p.get("deprecated"):
         out["deprecated"] = True
+    if isinstance(p.get("x-apitest-resource-id"), bool):   # says whether an unknown value should be a 404 (see gen_common.is_id_param)
+        out["resource_id"] = p["x-apitest-resource-id"]
     return out
 
 
@@ -203,6 +205,8 @@ def _scheme_info(name: str, s: dict) -> dict:
         }
         if t == "openIdConnect":
             info["openIdConnectUrl"] = s.get("openIdConnectUrl")
+    if isinstance(s.get("x-apitest-service"), bool):   # a service-to-service credential, not a user's
+        info["service"] = s["x-apitest-service"]
     # Env var names only. Values never go into chat, files or logs.
     if info.get("scheme") == "basic":
         info["env"] = [env_name(name, "USER"), env_name(name, "PASS")]

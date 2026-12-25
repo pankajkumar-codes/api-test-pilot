@@ -7,6 +7,39 @@ versions follow [Semantic Versioning](https://semver.org/). 0.1.0 is the first t
 
 Changes merged after the 0.1.0 tag go here.
 
+### Fixed (false failures from a run against three real services, 2026-12-25)
+- Optimistic concurrency: before a PUT, PATCH or DELETE the record is read once, and a `version`-style body field the test left alone gets the
+  current value (an `If-Match` header the operation declares, required or optional, gets the current ETag). A version the test sets on purpose is
+  kept; a version that cannot be read back turns a 409 into "could not verify". Version fields are left out of the echo checks.
+- Edge cases: a run of `a` of a valid length is expected to succeed only for free text. Codes (country, timezone, locale, currency, status ...),
+  fields whose example has a shape (`US`, `Europe/London`) and fields that name a record or version only have to avoid a 5xx.
+- `APITEST_EXAMPLES_FILE` values now also apply when a test passes its own body or query to vary one field, so ids set there no longer go back
+  to placeholders. Optional query parameters and declared headers (an edit-token header, for example) named in the file are sent.
+- Idempotency-Key: a fresh uuid4 per request, also for a required header with `format: uuid`. The deduplication test sends one fresh key twice
+  with the very same body.
+- File downloads (a non-JSON documented content type) are checked by status and Content-Type only. Deprecated operations pass with any status
+  they document below 500; an undocumented one is LOW, and a 5xx is still a failure.
+- Data exposure: setting-style keys (`passwordMin: 8`, `password_policy`, `token_expires_at`) are no longer flagged, nor booleans, setting
+  words, masked values or email addresses under password, secret and token names. Card numbers, SSNs, CVVs and PINs are still flagged for any
+  unmasked value, numbers included.
+- No BOLA probe for operations secured only by a service credential, and no unknown-id or BOLA test for lookups such as
+  `/slugs/{slug}/availability`. Slug, username and handle count as resource ids only when the operation documents a 404.
+  `x-apitest-resource-id` on a parameter and `x-apitest-service` on a security scheme settle it explicitly.
+- An empty JSON body is expected to fail only when the schema requires a field.
+- Exclusive bounds (`exclusiveMinimum: true` in OpenAPI 3.0, a number in 3.1) are honoured in edge, validation and sample values.
+- The no-credentials, bad-credentials and role probes use a session without cookies, so a cookie an earlier answer set cannot authenticate them.
+- The bad-signature JWT variant flips a bit in the decoded signature; changing the last base64url character could leave a 64-byte ES256
+  signature unchanged.
+
+### Added
+- `APITEST_EDGE_HEADERS`: security headers a CDN or gateway adds, not reported missing at the origin.
+- `APITEST_ONLY_OPS`, `APITEST_SKIP_OPS`, `APITEST_LAST_OPS` (and `--apitest-only-ops`, `--apitest-skip-ops`, `--apitest-last-ops`): select,
+  drop or run last the tests that call given operation ids or globs. Confirming an email change now counts as session-ending and runs last.
+- `APITEST_ROLE_TOKEN_CMD_<ROLE>`: a token command per role for the role matrix. `APITEST_TOKEN_CMD` runs with `APITEST_TOKEN_REJECTED=yes`, and
+  a failure says when the command printed the token that was just refused. (The pytest suite already reran `APITEST_TOKEN_CMD` after a 401.)
+- `APITEST_CARRY_FILE`: carry a value (a one-time code, an undo token) from one operation's answer into a later request. Carried values are
+  redacted from reports.
+
 ## [0.1.0] - 2026-12-04 (preview)
 
 First release, published as a **preview**. It has one maintainer and no outside users yet. Each feature carries a stability level (Stable,
