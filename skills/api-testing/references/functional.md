@@ -35,7 +35,7 @@ For runs longer than the token lifetime set `APITEST_TOKEN_CMD`; for sign-in ope
   unknown-id tests apply only to resource ids (uuid or id-named parameters; slug, username and handle when a 404 is documented; never a lookup such
   as `/slugs/{slug}/availability`; `x-apitest-resource-id: true|false` on the parameter decides);
   malformed JSON / wrong content type -> 4xx, and an empty body only when the schema requires a field; error body validated against the documented error schema.
-- **Deprecated operations** pass with any status they document (410 Gone, for example). **File downloads** (a non-JSON documented
+- **Deprecated operations** pass with any status below 500 they document (410 Gone, for example). **File downloads** (a non-JSON documented
   content type) are checked by status and Content-Type only.
 - **Edge**: unicode must round-trip; special characters, empty strings, nulls, `int64` overflow and 100k-character
   strings must not 5xx; an empty object `{}` is sent when no property is required (no 5xx); documented min/max boundaries must be accepted (an exclusive bound, in the OpenAPI 3.0 or 3.1 spelling, moves the boundary by one for integers). A run of `a` of a valid length is expected to succeed only for free text: fields whose name implies a structure or a code (email, password, code, token, url, date, file name, country, timezone, locale, currency, status, type...), whose example has a shape (`US`, `Europe/London`, `INV-001`), or that name a stored record or a version (`guest_id`, `version`) only require a clean 2xx or 4xx. Every edge case keeps the other fields at their baseline and `APITEST_EXAMPLES_FILE` values. A 5xx is always a finding (MEDIUM).

@@ -317,14 +317,32 @@ def test_a_deprecated_operation_may_answer_with_a_documented_status(env):
     assert outcome(res, "test_smoke_legacyStats")[0][0] == "passed", res
 
 
+def test_a_deprecated_operation_still_fails_on_a_documented_500(env):
+    d, _, _ = env
+    rt = load_runtime(d)
+
+    import datetime
+    import requests
+    resp = requests.Response()
+    resp.status_code, resp._content, resp.elapsed = 500, b"boom", datetime.timedelta(0)
+    resp.request = requests.Request("GET", "http://127.0.0.1/legacy").prepare()
+    ep = rt.Endpoint(id="old", method="GET", path="/legacy", ok=(200,), responses={"200": {}, "500": {}}, deprecated=True)
+    with pytest.raises(pytest.fail.Exception):
+        rt.expect_ok(resp, ep)
+
+
 # ---------------------------------------------------------------- issue 6: checks that ignore what the API says
 def test_settings_numbers_and_own_contact_details_are_not_data_exposure(env):
     d, _, url = env
     res, _ = run_suite(d / "suite", url, base_env(d), ["-k", "no_sensitive_fields"])
     assert not failed(res), res
     rt = load_runtime(d)
-    assert rt.sensitive_fields({"passwordMin": 8, "password_policy": "required", "card_number": "**** 4242"}) == []
+    assert rt.sensitive_fields({"passwordMin": 8, "password_policy": "required", "card_number": "**** 4242",
+                                "token_expires_at": "2026-12-31T00:00:00Z", "hasPassword": True, "email": "ada@example.com"}) == []
     assert rt.sensitive_fields({"password_hash": "$2b$12$abcdefgh", "refresh_token": "eyJhbGciOi.x.y"}) == ["$.password_hash", "$.refresh_token"]
+    leaked = {"card_number": "4111 1111 1111 1111", "ssn": "123-45-6789", "cvv": "123", "cardNumber": 4111111111111111,
+              "pin": 1234, "password": "abcd", "pwd": "hunter2", "secret": "12345678"}
+    assert rt.sensitive_fields(leaked) == [f"$.{k}" for k in leaked]
 
 
 def test_no_bola_probe_for_service_only_operations_or_lookups(env):
@@ -332,6 +350,15 @@ def test_no_bola_probe_for_service_only_operations_or_lookups(env):
     sec = src(d, "test_security.py")
     assert "test_api1_bola_serviceReadUser" not in sec and "test_api1_bola_slugAvailability" not in sec
     assert gen_common.service_only(next(e for e in doc["endpoints"] if e["id"] == "serviceReadUser"), doc["security_schemes"])
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("serviceAuth", True), ("service_key", True), ("internalApiKey", True), ("m2mToken", True), ("systemUser", True),
+    ("ecosystemAuth", False), ("filesystemKey", False), ("customerServiceAuth", False), ("bearerAuth", False),
+])
+def test_service_scheme_names_are_matched_as_whole_leading_words(name, expected):
+    assert gen_common.is_service_scheme(name, {"type": "http", "scheme": "bearer"}) is expected
+    assert gen_common.is_service_scheme("key", {"type": "apiKey", "name": "X-Service-Key"})
 
 
 def test_an_empty_body_is_only_expected_to_fail_when_a_field_is_required(env):

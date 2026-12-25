@@ -400,15 +400,15 @@ def has_resource_id(ep: dict) -> bool:
 
 def service_only(ep: dict, schemes: dict) -> bool:
     """True when every way to call the operation uses a service-to-service credential only (an oauth2 scheme with just the
-    client-credentials flow, a scheme marked `x-apitest-service: true`, or one whose name says service, internal, s2s or
-    m2m). Such a caller is not a user, so the user-against-user BOLA checks prove nothing there."""
+    client-credentials flow, a scheme marked `x-apitest-service: true`, or one whose name starts with service, internal,
+    system, machine, s2s or m2m, like serviceAuth or X-Service-Key). Such a caller is not a user, so the user-against-user BOLA checks prove nothing there."""
     reqs = ep.get("security") or []
     if not ep.get("auth_required") or not reqs:
         return False
     return all(alt and all(is_service_scheme(n, schemes.get(n) or {}) for n in alt) for alt in reqs)
 
 
-_SERVICE_NAME_RE = re.compile(r"(^|[^a-z])(service|internal|s2s|m2m|machine|system)([^a-z]|$)|[a-z](Service|Internal|Machine|System)", re.I)
+_SERVICE_WORD_RE = re.compile(r"^(x_)?(service|internal|s2s|m2m|machine|system)(_|$)")   # first word only, so not customerServiceAuth
 
 
 def is_service_scheme(name: str, info: dict) -> bool:
@@ -417,7 +417,7 @@ def is_service_scheme(name: str, info: dict) -> bool:
     flows = info.get("flows") or {}
     if info.get("type") == "oauth2" and flows and set(flows) == {"clientCredentials"}:
         return True
-    return bool(_SERVICE_NAME_RE.search(name) or _SERVICE_NAME_RE.search(str(info.get("name") or "")))
+    return any(_SERVICE_WORD_RE.search(_field_key(n)) for n in (name, str(info.get("name") or "")))
 
 
 def baseline(ep: dict) -> dict:

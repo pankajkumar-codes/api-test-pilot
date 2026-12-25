@@ -37,7 +37,7 @@ SECRET_HEADERS = {
 # return. Names are snake_cased first, so "author" does not match.
 SENSITIVE_FIELD_RE = re.compile(
     r"(^|_)(password|passwd|pwd|password_hash|secret|client_secret|hash|salt|ssn|cvv|private_key|api_key|"
-    r"access_token|refresh_token|id_token|session_id|card_number)($|_)")
+    r"access_token|refresh_token|id_token|session_id|card_number|cvc|pin)($|_)")
 LOCAL_SUFFIXES = (".localhost",)  # Loopback names from RFC 6761 only. ".local" and ".internal" can be real company hosts.
 NON_PROD_ENVS = {"local", "dev", "development", "test", "testing", "staging", "stage", "qa", "sandbox"}
 PROD_ENVS = {"prod", "production", "live"}
@@ -221,7 +221,7 @@ def _secret_values() -> list[str]:
         val = part.partition("=")[2].strip()
         if len(val) >= 4:
             vals.add(val)
-    vals.update(str(v) for v in CARRIED.values() if len(str(v)) >= 4)   # one-time codes carried between requests
+    vals.update(str(v) for v in CARRIED.values() if len(str(v)) >= 6)   # one-time codes carried between requests
     return sorted(vals, key=len, reverse=True)
 
 
@@ -762,7 +762,7 @@ def is_duplicate_refusal(resp: requests.Response) -> bool:
 
 
 def expect_ok(resp: requests.Response, ep: Endpoint, what: str = "") -> None:
-    if ep.deprecated and (str(resp.status_code) in ep.responses or _status_ok(resp.status_code, ep.ok or ("2xx",))):
+    if ep.deprecated and resp.status_code < 500 and (str(resp.status_code) in ep.responses or _status_ok(resp.status_code, ep.ok or ("2xx",))):
         return   # a deprecated operation may answer with any status it documents (410 Gone, 301 to its successor)
     if ep.deprecated and not _status_ok(resp.status_code, ep.ok or ("2xx",)) and resp.status_code < 500:
         skip_if_own_guess(resp, ep.ok or ("2xx",), what)
@@ -1280,27 +1280,36 @@ def _camel_to_snake(name: str) -> str:
 _NOT_SECRET_WORDS = {"required", "optional", "enabled", "disabled", "none", "null", "true", "false", "yes", "no", "set",
                      "unset", "bcrypt", "argon2", "argon2id", "scrypt", "pbkdf2", "sha256", "sha512", "plain", "hidden", "masked"}
 _EMAIL_VALUE_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-_PHONE_VALUE_RE = re.compile(r"^\+?[\d\s().-]{6,20}$")
-_MASKED_RE = re.compile(r"^[*xX•.\s-]*\w{0,4}$")
+_MASKED_RE = re.compile(r"[*\u2022]{2,}|[xX]{4,}")
+# Keys that describe a secret rather than hold one: passwordMin, password_policy, token_expires_at, secret_rotated_at.
+_SETTING_KEY_RE = re.compile(r"_(min|max|min_length|max_length|length|len|policy|required|enabled|disabled|expires_at|expiry|expires_in|"
+                             r"ttl|rotated_at|updated_at|changed_at|set_at|created_at|count|attempts|strength|hint|type|format|rules?)$|"
+                             r"^(min|max|is|has)_")
+# Fields where the digits are the secret, so a number or a short value leaks just as much.
+_DIGIT_SECRET_RE = re.compile(r"(^|_)(ssn|cvv|cvc|card_number|pin)($|_)")
 
 
-def looks_secret(value: Any) -> bool:
-    """A value a secret-named field could really leak: a string of some length that is not a setting (`passwordMin: 8`,
-    `password_policy: "required"`), a masked value (`****1234`), an email address or a phone number."""
+def leaks_secret(key: str, value: Any) -> bool:
+    """Whether a field whose name marks it as secret really carries one. Setting-style keys (`passwordMin: 8`,
+    `password_policy`) never do. For card numbers, SSNs, CVVs and PINs any value that is not masked counts, numbers too.
+    For passwords, secrets, hashes and tokens a string counts unless it is a setting word, masked or an email address."""
+    k = _camel_to_snake(key)
+    if _SETTING_KEY_RE.search(k) or value in (None, "") or isinstance(value, bool):
+        return False
+    if _DIGIT_SECRET_RE.search(k):
+        return isinstance(value, (int, float)) or (isinstance(value, str) and not _MASKED_RE.search(value))
     if not isinstance(value, str):
         return False
     v = value.strip()
-    if len(v) < 4 or v.lower() in _NOT_SECRET_WORDS:
-        return False
-    return not (_EMAIL_VALUE_RE.match(v) or _PHONE_VALUE_RE.match(v) or _MASKED_RE.match(v))
+    return bool(v) and v.lower() not in _NOT_SECRET_WORDS and not _MASKED_RE.search(v) and not _EMAIL_VALUE_RE.match(v)
 
 
 def sensitive_fields(body: Any, path: str = "$") -> list[str]:
-    """Paths of response fields whose names mark them as secrets (password hashes, tokens...) and whose value looks like one."""
+    """Paths of response fields whose names mark them as secrets (password hashes, tokens...) and whose value is one."""
     out: list[str] = []
     if isinstance(body, dict):
         for k, v in body.items():
-            if SENSITIVE_FIELD_RE.search(_camel_to_snake(str(k))) and looks_secret(v):
+            if SENSITIVE_FIELD_RE.search(_camel_to_snake(str(k))) and not isinstance(v, (dict, list)) and leaks_secret(str(k), v):
                 out.append(f"{path}.{k}")
             out += sensitive_fields(v, f"{path}.{k}")
     elif isinstance(body, list):

@@ -161,6 +161,7 @@ Format: date — decision — reason.
   - **Slug, username and handle are resource ids only when a 404 is documented**, and a static segment such as `/availability` after the parameter marks a lookup. `x-apitest-resource-id` and `x-apitest-service` are the explicit overrides; the report asked for uuid-only, which would have dropped the unknown-id test for integer ids such as Petstore's `petId`.
   - **Issue 13 was partly already done**: the pytest suite has rerun `APITEST_TOKEN_CMD` after a 401 since 2026-11-19. The likely cause in the run was a command that returned a cached token; the command now runs with `APITEST_TOKEN_REJECTED=yes`, the failure names the cause, and roles get their own command.
   - **Carried values call their source operation again before each use** by default, because one-time codes work once. That costs one extra request per test that needs the value.
+
 ## v0.2 (planned, not part of v0.1.0)
 
 - 2026-11-24 — MCP server planned for v0.2 as a thin wrapper over the same scripts, so the skill and the server share one code path and the skill stays. The gate moves to where the agent cannot answer for the user. Every rule below must hold before it ships, and a security review checks them against this entry:
