@@ -468,3 +468,18 @@ def test_carried_codes_never_reach_the_report(env):
     res, proc = run_suite(d / "suite", url, base_env(d), ["-k", "verifySignup_valid_request"])
     junit = (d / "suite-junit.xml").read_text()
     assert "100000" not in junit and "100001" not in junit
+
+
+@pytest.mark.parametrize("content", [
+    '{"verifySignup.code": {"from": "startSignup", "take": "body.code"}}',            # no body/query/header/path part
+    '{"verifySignup.body.code": {"from": "startSignup", "take": "cookie.x"}}',        # take must be body.* or header.*
+    '{"verifySignup.body.code": "startSignup"}',                                       # rule is not an object
+    '["not", "an", "object"]',
+])
+def test_a_malformed_carry_file_stops_the_run_with_a_clear_message(env, content):
+    d, _, url = env
+    bad = d / "bad-carry.json"
+    bad.write_text(content)
+    res, proc = run_suite(d / "suite", url, base_env(d, APITEST_CARRY_FILE=str(bad)), ["-k", "verifySignup_valid_request"])
+    assert "APITEST_CARRY_FILE" in proc.stdout + proc.stderr
+    assert not any(s == "passed" for s, _ in res.values())
