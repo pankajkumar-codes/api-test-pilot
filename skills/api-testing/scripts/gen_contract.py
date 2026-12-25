@@ -4,7 +4,7 @@ Breaking changes between two spec versions are a different tool: spec_diff.py (s
 """
 from __future__ import annotations
 
-from gen_common import admin_line, Module, path_params, success_codes, supported_body
+from gen_common import admin_line, Module, has_resource_id, path_params, success_codes, supported_body
 
 
 def _ref(ep: dict) -> str:
@@ -34,7 +34,7 @@ def generate(doc: dict, mod: Module) -> None:
             probe = (f"    path, invented = api.probe_path(ep{real})\n" if path_params(ep) else "    path, invented = {}, False\n")
             mod.add(f"def {mod.unique('test_' + eid + '_error_contract_401')}(api):\n    ep = {ref}\n{probe}"
                     '    resp = api.send(ep, auth="none", path=path)\n    rt.expect_unauthenticated_contract(resp, ep, invented)\n')
-        if "404" in resp_docs and resp_docs["404"].get("schema") and path_params(ep) and ep["method"] == "GET":
+        if "404" in resp_docs and resp_docs["404"].get("schema") and has_resource_id(ep) and ep["method"] == "GET":
             mod.add(f"def {mod.unique('test_' + eid + '_error_contract_404')}(api):\n    ep = {ref}\n"
                     f"    resp = api.send(ep, path={_missing_ids(ep)})\n    rt.expect_status(resp, (404,))\n"
                     "    rt.expect_contract(resp, ep)\n")

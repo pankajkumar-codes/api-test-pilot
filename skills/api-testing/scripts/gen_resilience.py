@@ -50,8 +50,9 @@ def generate(doc: dict, mod: Module) -> None:
         idem = next((p["name"] for p in params_in(ep, "header") if p["name"].lower() == "idempotency-key"), None)
         if ep["method"] == "POST" and idem and has_json_body(ep):
             mod.add(f"def {mod.unique('test_' + eid + '_idempotency_key_dedupes')}(api):\n    ep = {ref}\n"
-                    f"    h = {{{idem!r}: \"apitest-idem-key-1\"}}\n"
-                    "    first, second = api.send(ep, headers=h), api.send(ep, headers=h)\n    rt.expect_ok(first, ep)\n"
+                    f"    h = {{{idem!r}: rt.fresh_key()}}   # one fresh key, sent twice with the very same body\n"
+                    "    body = rt.unique_body(ep, ep.body)\n"
+                    "    first, second = api.send(ep, headers=h, body=body), api.send(ep, headers=h, body=body)\n    rt.expect_ok(first, ep)\n"
                     "    rt.expect_status(second, (first.status_code,), \"same Idempotency-Key must repeat the first result\")\n"
                     "    assert rt.extract_id(first) == rt.extract_id(second), \"same Idempotency-Key created a second resource\"\n")
         if is_list_endpoint(ep):

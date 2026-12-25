@@ -63,12 +63,18 @@ def _src(generated, name):
 
 # ---------------------------------------------------------------- false positives
 @pytest.mark.parametrize("name,expected", [
-    ("id", True), ("itemId", True), ("user_id", True), ("userID", True), ("uuid", True), ("slug", True), ("username", True),
+    ("id", True), ("itemId", True), ("user_id", True), ("userID", True), ("uuid", True), ("slug", False), ("username", False),
     ("n", False), ("value", False), ("anything", False), ("etag", False), ("qop", False), ("codes", False), ("valid", False), ("paid", False),
 ])
 def test_id_like_path_params_are_recognised_by_name(name, expected):
     ep = {"responses": {"200": {}}, "parameters": []}
     assert gen_common.is_id_param({"name": name, "schema": {"type": "string"}}, ep) is expected
+
+
+@pytest.mark.parametrize("name", ["slug", "username"])
+def test_slug_and_username_are_resource_ids_when_a_404_is_documented(name):
+    ep = {"responses": {"200": {}, "404": {}}, "parameters": [{"name": name, "in": "path"}, {"name": "x", "in": "path"}]}
+    assert gen_common.is_id_param({"name": name, "schema": {"type": "string"}}, ep)
 
 
 def test_a_documented_404_makes_a_single_path_param_a_lookup():

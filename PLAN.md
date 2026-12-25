@@ -93,4 +93,6 @@ Order agreed 2026-11-14. Release steps (history cleanup, public repo, tag, marke
 - [ ] Login success-path tests with real credentials from env vars
 
 ## v0.2 (planned)
+- [x] Fixes for the 14 issues from the 2026-12-25 real-service run (wrong verdicts 1-11, features 12-14); see CHANGELOG Unreleased.
+- [ ] Rerun the three real services with these fixes and record expected vs actual in `docs/evals.md`.
 - [ ] MCP server as a thin wrapper over the existing scripts; every gated run needs the user-written target allowlist and MCP elicitation, no fallback; plan/generate-only by default (DECISIONS 2026-11-24). Security review against that entry before release.

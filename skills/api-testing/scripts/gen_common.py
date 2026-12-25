@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import ast
+import math
 import re
 from typing import Any
 
@@ -220,6 +222,35 @@ def regex_sample(pattern: str, max_len: int = 200) -> str | None:
     return s if len(s) <= max_len and cre.search(s) else None
 
 
+def num_bounds(schema: dict, t: str | None = None) -> tuple[Any, Any]:
+    """The smallest and largest valid value of a number schema, either None when unbounded. Handles both spellings of an
+    exclusive bound: OpenAPI 3.0 `{minimum: 0, exclusiveMinimum: true}` and 3.1 / JSON Schema `{exclusiveMinimum: 0}`. For
+    integers an exclusive bound moves by one; for other numbers it moves by a small step (or to the middle of the range)."""
+    t = t or _first_type(schema)
+    lo, hi = schema.get("minimum"), schema.get("maximum")
+    lo = lo if isinstance(lo, (int, float)) and not isinstance(lo, bool) else None
+    hi = hi if isinstance(hi, (int, float)) and not isinstance(hi, bool) else None
+    xlo, xhi = schema.get("exclusiveMinimum"), schema.get("exclusiveMaximum")
+    lo_open = xlo is True and lo is not None
+    hi_open = xhi is True and hi is not None
+    if isinstance(xlo, (int, float)) and not isinstance(xlo, bool) and (lo is None or xlo >= lo):
+        lo, lo_open = xlo, True
+    if isinstance(xhi, (int, float)) and not isinstance(xhi, bool) and (hi is None or xhi <= hi):
+        hi, hi_open = xhi, True
+    if t == "integer":
+        if lo is not None:
+            lo = (math.floor(lo) + 1) if lo_open else math.ceil(lo)
+        if hi is not None:
+            hi = (math.ceil(hi) - 1) if hi_open else math.floor(hi)
+        return lo, hi
+    step = 1.0 if lo is None or hi is None else min(1.0, (hi - lo) / 2)
+    if lo_open:
+        lo = lo + step
+    if hi_open:
+        hi = hi - step
+    return lo, hi
+
+
 def _first_type(schema: dict) -> str | None:
     t = schema.get("type")
     return t[0] if isinstance(t, list) and t else t
@@ -258,13 +289,11 @@ def sample(schema: Any, name: str = "", depth: int = 0) -> Any:
                 s = s[:hi] if s.startswith("sample") else f"sample-{name}"[:hi]
         return s
     if t in ("integer", "number"):
-        lo, hi = schema.get("minimum"), schema.get("maximum")
-        hint = name_hint(name, t) if not isinstance(lo, (int, float)) and not isinstance(hi, (int, float)) else None
+        lo, hi = num_bounds(schema, t)
+        hint = name_hint(name, t) if lo is None and hi is None else None
         if hint is not None:
             return hint if t == "integer" else float(hint)
-        v: Any = lo if isinstance(lo, (int, float)) else (min(1, hi) if isinstance(hi, (int, float)) else 1)
-        if isinstance(lo, (int, float)) and schema.get("exclusiveMinimum") is True:
-            v = lo + 1
+        v: Any = lo if lo is not None else (min(1, hi) if hi is not None else 1)
         return int(v) if t == "integer" else float(v)
     if t == "boolean":
         return True
@@ -329,20 +358,66 @@ def is_guessed(p: dict) -> bool:
     return t in ("boolean", "array", "object", None)
 
 
-_ID_NAME_RE = re.compile(r"(^|[^a-z])(id|ids|uuid|guid|slug|username)$", re.I)   # id, user_id, user-id, ID
+_ID_NAME_RE = re.compile(r"(^|[^a-z])(id|ids|uuid|guid)$", re.I)               # id, user_id, user-id, ID
 _CAMEL_ID_RE = re.compile(r"[a-z](Id|Ids|ID|Uuid|UUID|Guid|GUID)$")               # petId, userID, but not "valid" or "paid"
+_NAME_KEY_RE = re.compile(r"(^|[^a-z])(slug|username|handle)$|[a-z](Slug|Username|Handle)$", re.I)
+# A static segment after the parameter that asks a question about the value rather than fetching a record:
+# GET /slugs/{slug}/availability answers 200 for a slug nobody has taken.
+_LOOKUP_SEGMENT_RE = re.compile(r"^(availab\w*|exists?|check|validat\w*|verif\w*|lookup|resolve|suggest\w*|search|preview|status-of)$", re.I)
+
+
+def _lookup_path(p: dict, ep: dict) -> bool:
+    segs = (ep.get("path") or "").strip("/").split("/")
+    try:
+        i = segs.index("{" + p["name"] + "}")
+    except ValueError:
+        return False
+    return any(_LOOKUP_SEGMENT_RE.match(s) for s in segs[i + 1:] if not s.startswith("{"))
 
 
 def is_id_param(p: dict, ep: dict) -> bool:
     """Path parameter that names a stored resource (so an unknown value should be a 404), as opposed to a value the
-    server computes from (`/redirect/{n}`, `/cache/{value}`, `/anything/{anything}`). Judged from the name and format;
-    an endpoint that documents a 404 is a lookup whatever the parameter is called."""
+    server computes from (`/redirect/{n}`, `/cache/{value}`, `/anything/{anything}`) or a lookup that answers for any value
+    (`/slugs/{slug}/availability`). The spec can say which with `x-apitest-resource-id: true|false` on the parameter.
+    Otherwise it is judged from the format and name: uuid and id-named parameters are resource ids; slug, username and
+    handle only when the operation documents a 404; an endpoint that documents a 404 for its only parameter is a lookup."""
     sch = p.get("schema") or {}
-    if sch.get("enum"):
+    flag = p.get("resource_id")
+    if isinstance(flag, bool):
+        return flag
+    if sch.get("enum") or _lookup_path(p, ep):
         return False
     if sch.get("format") in ("uuid", "objectid") or _ID_NAME_RE.search(p["name"]) or _CAMEL_ID_RE.search(p["name"]):
         return True
+    if _NAME_KEY_RE.search(p["name"]):
+        return 404 in error_codes(ep)
     return 404 in error_codes(ep) and len(path_params(ep)) == 1
+
+
+def has_resource_id(ep: dict) -> bool:
+    return any(is_id_param(p, ep) for p in path_params(ep))
+
+
+def service_only(ep: dict, schemes: dict) -> bool:
+    """True when every way to call the operation uses a service-to-service credential only (an oauth2 scheme with just the
+    client-credentials flow, a scheme marked `x-apitest-service: true`, or one whose name says service, internal, s2s or
+    m2m). Such a caller is not a user, so the user-against-user BOLA checks prove nothing there."""
+    reqs = ep.get("security") or []
+    if not ep.get("auth_required") or not reqs:
+        return False
+    return all(alt and all(is_service_scheme(n, schemes.get(n) or {}) for n in alt) for alt in reqs)
+
+
+_SERVICE_NAME_RE = re.compile(r"(^|[^a-z])(service|internal|s2s|m2m|machine|system)([^a-z]|$)|[a-z](Service|Internal|Machine|System)", re.I)
+
+
+def is_service_scheme(name: str, info: dict) -> bool:
+    if isinstance(info.get("service"), bool):
+        return info["service"]
+    flows = info.get("flows") or {}
+    if info.get("type") == "oauth2" and flows and set(flows) == {"clientCredentials"}:
+        return True
+    return bool(_SERVICE_NAME_RE.search(name) or _SERVICE_NAME_RE.search(str(info.get("name") or "")))
 
 
 def baseline(ep: dict) -> dict:
@@ -364,6 +439,12 @@ def optional_header_names(ep: dict) -> list[str]:
     """Headers the spec declares but marks optional (Idempotency-Key, If-Match...). Credentials and content headers are left out."""
     return [p["name"] for p in params_in(ep, "header") if not p.get("required") and not is_secret_name(p["name"])
             and p["name"].lower() not in ("authorization", "content-type", "accept")]
+
+
+def declared_header_names(ep: dict) -> list[str]:
+    """Every header parameter the operation declares, credential-like names too (an edit token), except the ones the
+    client sets itself. Values for them can come from APITEST_EXAMPLES_FILE; nothing is ever generated for them."""
+    return [p["name"] for p in params_in(ep, "header") if p["name"].lower() not in ("authorization", "content-type", "accept")]
 
 
 def optional_query(ep: dict) -> dict:
@@ -463,6 +544,7 @@ def doc_safe(text: str) -> str:
 
 
 _SESSION_END_RE = re.compile(r"log-?out|sign-?out|revoke|invalidate|terminate|(change|set|reset|update)-?_?password|password-?_?(change|reset)|"
+                             r"e-?mail[-_/]?(change[-_/]?)?confirm|confirm[-_/]?(e-?mail|email[-_]?change)|"
                              r"(delete|remove|end|close)[-_]?sessions?|sessions?[-_]?(delete|end|close|replace)", re.I)
 
 
@@ -489,6 +571,9 @@ def resets_state(ep: dict) -> bool:
     return bool(_RESET_PATH_RE.search(text) or _RESET_TEXT_RE.search(ep.get("summary") or ""))
 
 
+_EP_REF_RE = re.compile(r"EP\[('(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\")\]")
+
+
 class Module:
     def __init__(self, title: str, ttype: str, rerun: str, session_end_ids: set[str] | None = None,
                  reset_ids: set[str] | None = None):
@@ -508,6 +593,10 @@ class Module:
         return name
 
     def add(self, src: str, is_test: bool = True) -> None:
+        if is_test:
+            ops = list(dict.fromkeys(ast.literal_eval(m) for m in _EP_REF_RE.findall(src)))
+            if ops:
+                src = f"@pytest.mark.ops({', '.join(repr(o) for o in ops)})\n" + src
         if is_test and "require_destructive()" in src:  # generated code only, no spec text. The marker lets conftest run these last
             src = "@pytest.mark.destructive\n" + src
         if is_test and self.session_end_ids and any(f"EP[{i!r}]" in src for i in self.session_end_ids):

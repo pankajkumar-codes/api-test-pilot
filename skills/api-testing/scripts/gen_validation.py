@@ -6,7 +6,7 @@ Every case sends an otherwise valid request with ONE violation and expects a 4xx
 from __future__ import annotations
 
 from gen_common import (
-    BODY_METHODS, Expr, Module, case_table, has_json_body, param_value, params_in, path_params, sample_body,
+    BODY_METHODS, Expr, Module, case_table, has_json_body, num_bounds, param_value, params_in, path_params, sample_body,
     supported_body, without, writable_props,
 )
 
@@ -36,6 +36,22 @@ def generate(doc: dict, mod: Module) -> None:
                 "    rt.expect_rejected(resp, ep, label)\n")
 
 
+def out_of_range(sch: dict, t: str) -> tuple:
+    """The nearest invalid value below and above the valid range (None where there is no bound). An exclusive bound is
+    itself invalid, in both the OpenAPI 3.0 and the 3.1 spelling."""
+    lo, hi = num_bounds(sch, t)
+    if t == "integer":
+        return (None if lo is None else lo - 1), (None if hi is None else hi + 1)
+    def edge(bound_key: str, excl_key: str, step: int):
+        raw, excl = sch.get(bound_key), sch.get(excl_key)
+        if isinstance(excl, (int, float)) and not isinstance(excl, bool):
+            return excl
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            return raw if excl is True else raw + step
+        return None
+    return edge("minimum", "exclusiveMinimum", -1), edge("maximum", "exclusiveMaximum", 1)
+
+
 def _body_cases(ep: dict, base: dict) -> list[tuple]:
     schema = ep["request_body"].get("schema") or {}
     props = writable_props(schema)
@@ -61,11 +77,11 @@ def _body_cases(ep: dict, base: dict) -> list[tuple]:
             if isinstance(hi, int):
                 out.append((f"{k}_above_max_length", b(Expr(f'"a" * {hi + 1}'))))
         if t in ("integer", "number"):
-            lo, hi = sch.get("minimum"), sch.get("maximum")
-            if isinstance(lo, (int, float)):
-                out.append((f"{k}_below_minimum", b(lo - 1 if not sch.get("exclusiveMinimum") else lo)))
-            if isinstance(hi, (int, float)):
-                out.append((f"{k}_above_maximum", b(hi + 1 if not sch.get("exclusiveMaximum") else hi)))
+            below, above = out_of_range(sch, t)
+            if below is not None:
+                out.append((f"{k}_below_minimum", b(below)))
+            if above is not None:
+                out.append((f"{k}_above_maximum", b(above)))
         if t == "array":
             lo, hi = sch.get("minItems"), sch.get("maxItems")
             if isinstance(lo, int) and lo >= 1:
@@ -90,10 +106,11 @@ def _param_cases(ep: dict) -> list[tuple]:
             out.append((f"query_{n}_missing", {"query": {k: v for k, v in base_q.items() if k != n}}))
         if t in ("integer", "number"):
             out.append((f"query_{n}_wrong_type", q("not-a-number")))
-            if isinstance(sch.get("minimum"), (int, float)):
-                out.append((f"query_{n}_below_minimum", q(sch["minimum"] - 1)))
-            if isinstance(sch.get("maximum"), (int, float)):
-                out.append((f"query_{n}_above_maximum", q(sch["maximum"] + 1)))
+            below, above = out_of_range(sch, t)
+            if below is not None:
+                out.append((f"query_{n}_below_minimum", q(below)))
+            if above is not None:
+                out.append((f"query_{n}_above_maximum", q(above)))
         if sch.get("enum"):
             out.append((f"query_{n}_not_in_enum", q("__not_in_enum__")))
     for p in path_params(ep)[:3]:
